@@ -2,6 +2,30 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var tapCount = 0
+    @State private var showSplash = true
+
+    var body: some View {
+        ZStack {
+            MainScreen(tapCount: $tapCount)
+
+            if showSplash {
+                SplashView()
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .task {
+            // 开屏图停留 2 秒，然后淡出
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            withAnimation(.easeOut(duration: 0.35)) {
+                showSplash = false
+            }
+        }
+    }
+}
+
+private struct MainScreen: View {
+    @Binding var tapCount: Int
 
     var body: some View {
         VStack(spacing: 24) {

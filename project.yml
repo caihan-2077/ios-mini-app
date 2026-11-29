@@ -30,11 +30,12 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: 小工具
+        CFBundleDisplayName: 服务器状态探测
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen:
+          UIImageName: Splash
           UIColorName: ""
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations:
