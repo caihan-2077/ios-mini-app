@@ -1,8 +1,36 @@
 import Darwin
+import Dispatch
 import Foundation
 
-/// 裸 socket 封装：非阻塞 connect（带超时）+ 阻塞收发 + RST 关闭 + UDP(DNS)。
-/// 全部是同步调用，必须在后台队列里跑。
+/// 单调时钟上的绝对截止时间。一条探针从建连到关闭共用同一个 budget，
+/// 不再出现「每一步各给 timeout，叠加起来十几倍」的问题。
+struct Deadline {
+    let at: UInt64
+
+    init(after seconds: TimeInterval) {
+        let safe = max(0, min(seconds, 3600))
+        at = DispatchTime.now().uptimeNanoseconds &+ UInt64(safe * 1_000_000_000)
+    }
+
+    private var now: UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    var remaining: TimeInterval {
+        let n = now
+        return n >= at ? 0 : Double(at - n) / 1_000_000_000
+    }
+
+    var expired: Bool { now >= at }
+
+    /// poll 用的毫秒数，0 表示已经超时
+    var remainingMillis: Int32 {
+        let ms = remaining * 1000
+        if ms < 1 { return 0 }
+        return Int32(min(ms, Double(Int32.max)))
+    }
+}
+
+/// 裸 socket 封装：**全程非阻塞 + poll**，超时由 Deadline 统一裁决；
+/// 支持外部 shutdown 打断（供引擎「停止」时清算在途连接）。
 enum Sockets {
 
     enum ReadResult {
@@ -38,26 +66,43 @@ enum Sockets {
         return Endpoint(storage: storage, length: socklen_t(size), family: info.pointee.ai_family)
     }
 
-    static func makeSocket(family: Int32, type: Int32, timeout: TimeInterval) -> Int32 {
+    // MARK: - 基础
+
+    /// 新建非阻塞 socket。不设 SO_RCVTIMEO/SO_SNDTIMEO：
+    /// 本轮起所有 I/O 都走 poll，超时只由 Deadline 决定，避免「每步各自超时」叠加。
+    static func makeSocket(family: Int32, type: Int32) -> Int32 {
         let fd = socket(family, type, 0)
         guard fd >= 0 else { return -1 }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        var tv = timeval(tv_sec: Int(timeout), tv_usec: 0)
-        let tvSize = socklen_t(MemoryLayout<timeval>.size)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, tvSize)
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, tvSize)
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 {
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        }
         return fd
     }
 
-    /// 建立 TCP 连接。成功返回 (fd, 0)，失败返回 (-1, errno)。
-    /// connect 在阻塞 socket 上不受 SO_SNDTIMEO 约束，所以显式用非阻塞 + poll 控超时。
-    static func openTCP(_ endpoint: Endpoint, timeout: TimeInterval) -> (fd: Int32, error: Int32) {
-        let fd = makeSocket(family: endpoint.family, type: SOCK_STREAM, timeout: timeout)
-        guard fd >= 0 else { return (-1, errno) }
+    /// 等到 fd 就绪。返回 0 = 就绪，其余为 errno。
+    private static func waitFD(_ fd: Int32, events: Int16, _ deadline: Deadline) -> Int32 {
+        while true {
+            let ms = deadline.remainingMillis
+            if ms <= 0 { return ETIMEDOUT }
+            var descriptor = pollfd(fd: fd, events: events, revents: 0)
+            let ready = poll(&descriptor, 1, ms)
+            if ready > 0 { return 0 }
+            if ready == 0 { return ETIMEDOUT }
+            if errno == EINTR { continue }
+            return errno
+        }
+    }
 
-        let originalFlags = fcntl(fd, F_GETFL, 0)
-        _ = fcntl(fd, F_SETFL, originalFlags | O_NONBLOCK)
+    // MARK: - TCP
+
+    /// 建立 TCP 连接。成功返回 (fd, 0)，失败返回 (-1, errno)。
+    /// 非阻塞 connect + poll，整个建连最多花 deadline 剩下的时间。
+    static func openTCP(_ endpoint: Endpoint, deadline: Deadline) -> (fd: Int32, error: Int32) {
+        let fd = makeSocket(family: endpoint.family, type: SOCK_STREAM)
+        guard fd >= 0 else { return (-1, errno) }
 
         var storage = endpoint.storage
         let rc = withUnsafePointer(to: &storage) { pointer in
@@ -72,60 +117,82 @@ enum Sockets {
                 close(fd)
                 return (-1, code)
             }
-            var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            let ready = poll(&descriptor, 1, Int32(max(1, timeout * 1000)))
-            if ready <= 0 {
+            let waited = waitFD(fd, events: Int16(POLLOUT), deadline)
+            if waited != 0 {
                 close(fd)
-                return (-1, ready == 0 ? ETIMEDOUT : errno)
+                return (-1, waited)
             }
             var socketError: Int32 = 0
             var length = socklen_t(MemoryLayout<Int32>.size)
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length)
+            if getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length) != 0 {
+                let code = errno
+                close(fd)
+                return (-1, code)
+            }
             if socketError != 0 {
                 close(fd)
                 return (-1, socketError)
             }
         }
 
-        _ = fcntl(fd, F_SETFL, originalFlags)
         return (fd, 0)
     }
 
-    /// 成功返回写入字节数，失败返回 errno（负数表示失败）
-    static func sendAll(_ fd: Int32, _ bytes: [UInt8]) -> (sent: Int, error: Int32) {
+    /// 成功返回写入字节数，失败返回 (-1, errno)
+    static func sendAll(_ fd: Int32, _ bytes: [UInt8],
+                        deadline: Deadline) -> (sent: Int, error: Int32) {
         var offset = 0
         while offset < bytes.count {
             let n = bytes.withUnsafeBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
                 return send(fd, base.advanced(by: offset), bytes.count - offset, 0)
             }
-            if n <= 0 { return (-1, errno) }
-            offset += n
+            if n > 0 {
+                offset += n
+                continue
+            }
+            let code = errno
+            if code == EAGAIN || code == EWOULDBLOCK || code == EINTR {
+                let waited = waitFD(fd, events: Int16(POLLOUT), deadline)
+                if waited != 0 { return (-1, waited) }
+                continue
+            }
+            return (-1, code)
         }
         return (offset, 0)
     }
 
-    static func readExactly(_ fd: Int32, _ count: Int) -> ReadResult {
+    static func readExactly(_ fd: Int32, _ count: Int, deadline: Deadline) -> ReadResult {
         guard count > 0 else { return .ok([]) }
         var buffer = [UInt8](repeating: 0, count: count)
+        let capacity = buffer.count
         var got = 0
         while got < count {
             let n = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return recv(fd, base.advanced(by: got), count - got, 0)
+                return recv(fd, base.advanced(by: got), capacity - got, 0)
+            }
+            if n > 0 {
+                got += n
+                continue
             }
             if n == 0 { return .eof }
-            if n < 0 { return .failure(errno) }
-            got += n
+            let code = errno
+            if code == EAGAIN || code == EWOULDBLOCK || code == EINTR {
+                let waited = waitFD(fd, events: Int16(POLLIN), deadline)
+                if waited != 0 { return .failure(waited) }
+                continue
+            }
+            return .failure(code)
         }
         return .ok(buffer)
     }
 
-    static func readVarInt(_ fd: Int32) -> (value: Int?, error: Int32) {
+    static func readVarInt(_ fd: Int32, deadline: Deadline) -> (value: Int?, error: Int32) {
         var value = 0
         var shift = 0
         for _ in 0..<5 {
-            switch readExactly(fd, 1) {
+            switch readExactly(fd, 1, deadline: deadline) {
             case .ok(let bytes):
                 guard let byte = bytes.first else { return (nil, 0) }
                 value |= Int(byte & 0x7F) << shift
@@ -148,16 +215,36 @@ enum Sockets {
         close(fd)
     }
 
-    static func closeGracefully(_ fd: Int32) {
+    /// 优雅关闭：先半关闭 SHUT_WR 让对端收到 FIN，再短暂排空对端剩余数据/DIN，
+    /// 最后 close。这样服务端不会把连接长时间挂在 FIN_WAIT_2，也不会因为
+    /// 「还有未读数据」被内核回一个 RST。
+    static func closeGracefully(_ fd: Int32, drain deadline: Deadline) {
+        shutdown(fd, SHUT_WR)
+        var sink = [UInt8](repeating: 0, count: 2048)
+        let capacity = sink.count
+        while !deadline.expired {
+            let n = sink.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return recv(fd, base, capacity, 0)
+            }
+            if n > 0 { continue }
+            if n == 0 { break }
+            let code = errno
+            if code == EAGAIN || code == EWOULDBLOCK || code == EINTR {
+                if waitFD(fd, events: Int16(POLLIN), deadline) != 0 { break }
+                continue
+            }
+            break
+        }
         close(fd)
     }
 
     // MARK: - UDP（DNS）
 
     static func udpExchange(query: [UInt8], server: String, port: UInt16,
-                            timeout: TimeInterval) -> [UInt8]? {
+                            deadline: Deadline) -> [UInt8]? {
         guard let ep = endpoint(host: server, port: port, sockType: SOCK_DGRAM) else { return nil }
-        let fd = makeSocket(family: ep.family, type: SOCK_DGRAM, timeout: timeout)
+        let fd = makeSocket(family: ep.family, type: SOCK_DGRAM)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
 
@@ -172,8 +259,10 @@ enum Sockets {
         }
         guard sent > 0 else { return nil }
 
+        if waitFD(fd, events: Int16(POLLIN), deadline) != 0 { return nil }
+
         var buffer = [UInt8](repeating: 0, count: 4096)
-        let capacity = buffer.count        // 提前取出，避免闭包里再访问 buffer（独占访问冲突）
+        let capacity = buffer.count
         let received = buffer.withUnsafeMutableBytes { raw -> Int in
             guard let base = raw.baseAddress else { return -1 }
             return recv(fd, base, capacity, 0)

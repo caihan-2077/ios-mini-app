@@ -15,7 +15,9 @@ struct ContentView: View {
     @State private var snapshot = FloodSnapshot()
     @State private var alertText: String?
 
-    private let engine = FloodEngine()
+    // 必须是 @StateObject：`let` 会在视图每次重建时换一个新引擎，
+    // 旧引擎的定时器和在途连接还活着，就成了「上限之外的第二份压力」
+    @StateObject private var engine = FloodEngine()
     private let ticker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
     var body: some View {

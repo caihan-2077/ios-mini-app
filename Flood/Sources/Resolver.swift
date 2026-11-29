@@ -94,7 +94,8 @@ enum Resolver {
         packet += [UInt8(type >> 8), UInt8(type & 0xFF), 0x00, 0x01]
 
         guard let response = Sockets.udpExchange(query: packet, server: server, port: 53,
-                                                 timeout: timeout), response.count >= 12 else {
+                                                 deadline: Deadline(after: timeout)),
+              response.count >= 12 else {
             return nil
         }
         let responseID = UInt16(response[0]) << 8 | UInt16(response[1])
