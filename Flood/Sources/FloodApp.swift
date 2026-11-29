@@ -4,7 +4,7 @@ import SwiftUI
 struct FloodApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
                 .preferredColorScheme(.dark)
         }
     }

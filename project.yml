@@ -119,6 +119,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen:
+          UIImageName: Splash
           UIColorName: ""
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations:
