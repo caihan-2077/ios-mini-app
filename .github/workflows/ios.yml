@@ -22,6 +22,8 @@ jobs:
             product: LittleApp
           - scheme: Upscale
             product: Upscale
+          - scheme: Flood
+            product: Flood
     steps:
       - uses: actions/checkout@v4
 
