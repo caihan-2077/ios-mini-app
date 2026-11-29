@@ -1,0 +1,69 @@
+name: ios-unsigned-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned ipa
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (no signing)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project LittleApp.xcodeproj \
+            -scheme LittleApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Package unsigned ipa
+        run: |
+          APP="$(find build/dd/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
+          echo "app: $APP"
+          test -d "$APP"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          cd build/ipa
+          /usr/bin/zip -qry "../LittleApp-unsigned.ipa" Payload
+          cd ../..
+          ls -lh build/LittleApp-unsigned.ipa
+          unzip -l build/LittleApp-unsigned.ipa | head -20
+
+      - name: Upload ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: LittleApp-unsigned-ipa
+          path: build/LittleApp-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
