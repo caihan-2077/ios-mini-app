@@ -1,8 +1,8 @@
-name: LittleApp
+name: LittleSuite
 options:
   bundleIdPrefix: com.placeholder
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
   createIntermediateGroups: true
   groupSortPosition: top
   generateEmptyDirectories: true
@@ -17,10 +17,23 @@ settings:
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_IDENTITY: ""
     DEVELOPMENT_TEAM: ""
-    ENABLE_BITCODE: NO
-    SWIFT_OPTIMIZATION_LEVEL: "-O"
+
+schemes:
+  LittleApp:
+    build:
+      targets:
+        LittleApp: all
+    run:
+      config: Release
+  Upscale:
+    build:
+      targets:
+        Upscale: all
+    run:
+      config: Release
 
 targets:
+  # ---------- 服务器状态探测（MC 状态页 + 2s 开屏） ----------
   LittleApp:
     type: application
     platform: iOS
@@ -53,4 +66,34 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+
+  # ---------- 画质放大（Swift 版 upscale.py） ----------
+  Upscale:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Upscale/Sources
+    info:
+      path: Upscale/Sources/Info.plist
+      properties:
+        CFBundleDisplayName: 画质放大
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSupportsIndirectInputEvents: true
+        NSPhotoLibraryAddUsageDescription: 把放大后的图片保存到你的相册。
+        NSPhotoLibraryUsageDescription: 选择要放大的图片。
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.placeholder.upscale
+        PRODUCT_NAME: Upscale
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO

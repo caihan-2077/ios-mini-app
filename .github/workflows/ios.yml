@@ -11,9 +11,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build unsigned ipa
+    name: Build ${{ matrix.product }}
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: LittleApp
+            product: LittleApp
+          - scheme: Upscale
+            product: Upscale
     steps:
       - uses: actions/checkout@v4
 
@@ -30,16 +38,19 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build (no signing)
+      - name: List schemes
+        run: xcodebuild -list -project LittleSuite.xcodeproj
+
+      - name: Build ${{ matrix.scheme }} (no signing)
         run: |
           set -euo pipefail
           xcodebuild \
-            -project LittleApp.xcodeproj \
-            -scheme LittleApp \
+            -project LittleSuite.xcodeproj \
+            -scheme ${{ matrix.scheme }} \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath build/dd \
+            -derivedDataPath build/dd-${{ matrix.scheme }} \
             -quiet \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -47,23 +58,24 @@ jobs:
             DEVELOPMENT_TEAM="" \
             clean build
 
-      - name: Package unsigned ipa
+      - name: Package unsigned ipa (${{ matrix.product }})
         run: |
-          APP="$(find build/dd/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
+          set -euo pipefail
+          APP="build/dd-${{ matrix.scheme }}/Build/Products/Release-iphoneos/${{ matrix.product }}.app"
           echo "app: $APP"
           test -d "$APP"
-          mkdir -p build/ipa/Payload
-          cp -R "$APP" build/ipa/Payload/
-          cd build/ipa
-          /usr/bin/zip -qry "../LittleApp-unsigned.ipa" Payload
+          mkdir -p build/ipa-${{ matrix.product }}/Payload
+          cp -R "$APP" build/ipa-${{ matrix.product }}/Payload/
+          cd build/ipa-${{ matrix.product }}
+          /usr/bin/zip -qry "../${{ matrix.product }}-unsigned.ipa" Payload
           cd ../..
-          ls -lh build/LittleApp-unsigned.ipa
-          unzip -l build/LittleApp-unsigned.ipa | head -20
+          ls -lh build/${{ matrix.product }}-unsigned.ipa
+          unzip -l build/${{ matrix.product }}-unsigned.ipa | head -20
 
       - name: Upload ipa
         uses: actions/upload-artifact@v4
         with:
-          name: LittleApp-unsigned-ipa
-          path: build/LittleApp-unsigned.ipa
+          name: ${{ matrix.product }}-unsigned-ipa
+          path: build/${{ matrix.product }}-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
