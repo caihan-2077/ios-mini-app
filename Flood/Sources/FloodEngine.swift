@@ -60,6 +60,9 @@ final class FloodEngine {
     }
 
     struct Config {
+        /// 并发上限的硬边界：每条在途连接占一个线程，超过这个数 iOS 上会明显卡顿
+        static let maxAliveCeiling = 512
+
         var host = ""
         var port: UInt16 = 25565
         var cps: Double = 20
@@ -155,7 +158,9 @@ final class FloodEngine {
         stateQueue.async { [weak self] in
             guard let self else { return }
             self.stopTimer()
-            self.config = config
+            var clamped = config
+            clamped.maxAlive = min(max(1, config.maxAlive), Config.maxAliveCeiling)
+            self.config = clamped
             self.resetState()
 
             self.setPhase("解析目标…")

@@ -97,7 +97,7 @@ struct ContentView: View {
                 }
             }
 
-            Stepper(value: $maxAlive, in: 1...128, step: 4) {
+            Stepper(value: $maxAlive, in: 1...512, step: 8) {
                 LabeledContent("并发上限", value: "\(Int(maxAlive))")
             }
 
@@ -120,7 +120,7 @@ struct ContentView: View {
         } header: {
             Text("压力")
         } footer: {
-            Text("iOS 只有前台能跑，锁屏或切后台会被系统挂起。并发越高越吃内存与线程，建议先 32 起步。")
+            Text("iOS 只有前台能跑，锁屏或切后台会被系统挂起。每条在途连接占一个线程：并发 512 约等于 512 个线程，手机发热与卡顿会明显，建议先 32 起步、逐步往上加。")
         }
     }
 
