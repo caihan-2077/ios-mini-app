@@ -173,9 +173,10 @@ enum Sockets {
         guard sent > 0 else { return nil }
 
         var buffer = [UInt8](repeating: 0, count: 4096)
+        let capacity = buffer.count        // 提前取出，避免闭包里再访问 buffer（独占访问冲突）
         let received = buffer.withUnsafeMutableBytes { raw -> Int in
             guard let base = raw.baseAddress else { return -1 }
-            return recv(fd, base, buffer.count, 0)
+            return recv(fd, base, capacity, 0)
         }
         guard received > 0 else { return nil }
         return Array(buffer[0..<received])
