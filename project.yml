@@ -31,10 +31,10 @@ schemes:
         Upscale: all
     run:
       config: Release
-  Flood:
+  StatusProbe:
     build:
       targets:
-        Flood: all
+        StatusProbe: all
     run:
       config: Release
 
@@ -104,17 +104,17 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
 
-  # ---------- Status 压测（Swift 版 mc_status_flood） ----------
-  Flood:
+  # ---------- 服务器状态探测（原生单次查询，无压测逻辑） ----------
+  StatusProbe:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
     sources:
-      - path: Flood/Sources
+      - path: StatusProbe/Sources
     info:
-      path: Flood/Sources/Info.plist
+      path: StatusProbe/Sources/Info.plist
       properties:
-        CFBundleDisplayName: Status 压测
+        CFBundleDisplayName: 服务器状态
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
@@ -127,8 +127,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.placeholder.flood
-        PRODUCT_NAME: Flood
+        PRODUCT_BUNDLE_IDENTIFIER: com.placeholder.statusprobe
+        PRODUCT_NAME: StatusProbe
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO

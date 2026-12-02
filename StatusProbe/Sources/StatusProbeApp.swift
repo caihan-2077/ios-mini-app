@@ -1,11 +1,10 @@
 import SwiftUI
 
 @main
-struct FloodApp: App {
+struct StatusProbeApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .preferredColorScheme(.dark)
         }
     }
 }
