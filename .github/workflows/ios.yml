@@ -26,6 +26,8 @@ jobs:
             product: StatusProbe
           - scheme: NeuralUpscale
             product: NeuralUpscale
+          - scheme: KugouCrawl
+            product: KugouCrawl
     steps:
       - uses: actions/checkout@v4
 
