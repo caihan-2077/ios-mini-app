@@ -325,47 +325,73 @@ enum KGAPI {
                            albumID: String, albumAudioID: String,
                            allowRetry: Bool = true) async -> KGStream? {
         let cookie = KGSessionStore.shared.effectiveCookie()
-        if cookie.isEmpty { return nil }
+        if cookie.isEmpty {
+            KGLog.shared.stage("c1 无 cookie，跳过 concept")
+            return nil
+        }
+        KGLog.shared.stage("c1 cookie \(cookie.count) 字符")
         var st = KGSessionStore.shared.current
         if st.device.dfid.isEmpty || st.device.dfid == "-" {
-            guard await registerDevice() != nil else { return nil }
+            KGLog.shared.stage("c2 dfid 缺失，尝试注册设备")
+            guard await registerDevice() != nil else {
+                KGLog.shared.stage("c2 设备注册失败，跳过 concept")
+                return nil
+            }
             st = KGSessionStore.shared.current
+            KGLog.shared.stage("c2 设备注册完成")
+        } else {
+            KGLog.shared.stage("c2 dfid 就绪")
         }
         let mid = nonEmpty(KGSessionStore.shared.cookieValue(cookie, key: "KUGOU_API_MID"))
             ?? nonEmpty(st.device.mid) ?? KGCrypto.randMid()
         let userid = nonEmpty(KGSessionStore.shared.cookieValue(cookie, key: "userid")) ?? "0"
         let token = KGSessionStore.shared.cookieValue(cookie, key: "token")
+        KGLog.shared.stage("c3 mid/userid \(mid.count)/\(userid.count) token=\(token.isEmpty ? "无" : "有")")
 
-        var q: [(String, String)] = [
-            ("dfid", st.device.dfid.isEmpty ? "-" : st.device.dfid),
-            ("mid", mid), ("uuid", "-"), ("appid", KG.appidConcept),
-            ("clientver", KG.clientVerConcept),
-            ("clienttime", "\(Int(Date().timeIntervalSince1970))"),
-            ("token", token), ("userid", userid),
-            ("album_id", albumID.isEmpty ? "0" : albumID), ("area_code", "1"),
-            ("hash", hash.lowercased()), ("ssa_flag", "is_fromtrack"), ("version", "11436"),
-            ("page_id", KG.pageID), ("quality", KG.qualityMap[quality.rawValue] ?? "128"),
-            ("album_audio_id", albumAudioID.isEmpty ? "0" : albumAudioID),
-            ("behavior", "play"), ("pid", "411"), ("cmd", "26"), ("pidversion", "3001"),
-            ("IsFreePart", "0"), ("ppage_id", KG.pPageID), ("cdnBackup", "1"),
-            ("kcard", "0"), ("module", ""),
+        var dict: [String: String] = [
+            "dfid": st.device.dfid.isEmpty ? "-" : st.device.dfid,
+            "mid": mid, "uuid": "-", "appid": KG.appidConcept,
+            "clientver": KG.clientVerConcept,
+            "clienttime": "\(Int(Date().timeIntervalSince1970))",
+            "token": token, "userid": userid,
+            "album_id": albumID.isEmpty ? "0" : albumID, "area_code": "1",
+            "hash": hash.lowercased(), "ssa_flag": "is_fromtrack", "version": "11436",
+            "page_id": KG.pageID, "quality": KG.qualityMap[quality.rawValue] ?? "128",
+            "album_audio_id": albumAudioID.isEmpty ? "0" : albumAudioID,
+            "behavior": "play", "pid": "411", "cmd": "26", "pidversion": "3001",
+            "IsFreePart": "0", "ppage_id": KG.pPageID, "cdnBackup": "1",
+            "kcard": "0", "module": "",
         ]
-        var dict: [String: String] = [:]
-        for (k, v) in q { dict[k] = v }
-        dict["key"] = KGCrypto.signKey(hash: hash, appid: KG.appidConcept, mid: mid, userid: userid)
-        dict["signature"] = KGCrypto.signParams(dict, secret: KG.signSecret)
-        q.append(("key", dict["key"]!))
-        q.append(("signature", dict["signature"]!))
+        let key = KGCrypto.signKey(hash: hash, appid: KG.appidConcept, mid: mid, userid: userid)
+        dict["key"] = key
+        let signature = KGCrypto.signParams(dict, secret: KG.signSecret)
+        dict["signature"] = signature
+        KGLog.shared.stage("c4 签名完成")
+
+        let order: [String] = [
+            "dfid", "mid", "uuid", "appid", "clientver", "clienttime", "token", "userid",
+            "album_id", "area_code", "hash", "ssa_flag", "version", "page_id", "quality",
+            "album_audio_id", "behavior", "pid", "cmd", "pidversion", "IsFreePart",
+            "ppage_id", "cdnBackup", "kcard", "module", "key", "signature",
+        ]
+        var pairs: [(String, String)] = []
+        for k in order { pairs.append((k, dict[k] ?? "")) }
+        let query = KGQuery.build(pairs)
+        KGLog.shared.stage("c5 查询串 \(query.count) 字符")
 
         var headers = KG.conceptHeaders
         headers["Cookie"] = cookie
+        KGLog.shared.stage("c6 发请求 \(quality.short)")
 
-        guard let data = try? await KGHTTP.json("\(KG.urlV5)?\(KGQuery.build(q))", headers: headers) else {
+        guard let data = try? await KGHTTP.json("\(KG.urlV5)?\(query)", headers: headers) else {
+            KGLog.shared.stage("c7 请求失败/非 JSON")
             return nil
         }
+        KGLog.shared.stage("c7 响应到达 keys=\(data.keys.count)")
 
         let errcode = KJSON.string(data["errcode"])
         if (errcode == "20006" || errcode == "20028") && allowRetry {
+            KGLog.shared.stage("c8 errcode=\(errcode)，重注册设备后重试")
             if await registerDevice() != nil {
                 return await urlConcept(hash: hash, quality: quality, albumID: albumID,
                                         albumAudioID: albumAudioID, allowRetry: false)
@@ -374,12 +400,12 @@ enum KGAPI {
         }
 
         let status = KJSON.int(data["status"])
-        KGLog.shared.stage("concept-v5 \(quality.short) status=\(status) errcode=\(errcode)")
+        KGLog.shared.stage("c8 concept-v5 \(quality.short) status=\(status) errcode=\(errcode)")
         if status == 1 {
-            if let s = stream(from: data, quality: quality, via: "concept-v5") { return s }
-        }
-        if KG.statusMessage[status] != nil, quality != .standard {
-            return nil
+            if let s = stream(from: data, quality: quality, via: "concept-v5") {
+                KGLog.shared.stage("c9 拿到直链 .\(s.ext)")
+                return s
+            }
         }
         return nil
     }
@@ -409,7 +435,8 @@ enum KGAPI {
             "kcard": "0", "module": "",
         ]
         dict["key"] = KGCrypto.signKey(hash: hash, appid: KG.appidConcept, mid: mid, userid: userid)
-        dict["signature"] = KGCrypto.signParams(dict, secret: KG.signSecret)
+        let previewSig = KGCrypto.signParams(dict, secret: KG.signSecret)
+        dict["signature"] = previewSig
 
         let ordered: [(String, String)] = [
             ("dfid", dict["dfid"] ?? "-"), ("mid", mid), ("uuid", "-"),
@@ -553,6 +580,7 @@ enum KGAPI {
                 if tried.contains(key) { continue }
                 tried.insert(key)
 
+                KGLog.shared.stage("g1 尝试 hash=\(h.prefix(8)) q=\(q.short) concept")
                 if let s = await urlConcept(hash: h, quality: q,
                                             albumID: meta.albumID,
                                             albumAudioID: meta.albumAudioID) {
@@ -561,12 +589,14 @@ enum KGAPI {
                     out.requested = q.rawValue
                     return out
                 }
+                KGLog.shared.stage("g2 尝试 playInfo")
                 if let r = await urlFree(hash: h) {
                     var out = r
                     out.hash = h
                     out.requested = q.rawValue
                     return out
                 }
+                KGLog.shared.stage("g3 尝试 tracker-v2")
                 if let r = await urlTracker(hash: h, quality: q) {
                     var out = r
                     out.hash = h
@@ -706,12 +736,14 @@ enum KGAPI {
 
     @discardableResult
     static func registerDevice() async -> String? {
+        KGLog.shared.stage("r1 设备注册开始")
         var st = KGSessionStore.shared.current
         var dev = st.device
         if dev.guid.isEmpty || dev.mid.isEmpty {
             dev = KGSessionStore.shared.device()
             st = KGSessionStore.shared.current
         }
+        KGLog.shared.stage("r1b guid/mid \(dev.guid.count)/\(dev.mid.count)")
         let payload: [String: Any] = [
             "availableRamSize": 4983533568, "availableRomSize": 48114719,
             "availableSDSize": 48114717, "basebandVer": "", "batteryLevel": 100,
@@ -724,14 +756,26 @@ enum KGAPI {
             "pressureValue": "", "step_counter": false, "step_counterValue": "",
             "temperature": false, "temperatureValue": "",
         ]
-        guard let enc = KGCrypto.playlistEncrypt(payload) else { return nil }
+        guard let enc = KGCrypto.playlistEncrypt(payload) else {
+            KGLog.shared.stage("r2 AES 加密失败")
+            return nil
+        }
+        KGLog.shared.stage("r2 AES 完成 body=\(enc.body.count)B")
         let inner: [String: Any] = [
             "aes": enc.tempKey,
             "uid": Int(st.userid) ?? 0,
             "token": st.token,
         ]
-        guard let plain = try? JSONSerialization.data(withJSONObject: inner),
-              let pHex = KGCrypto.rsaEncryptPKCS1(plain) else { return nil }
+        guard let plain = try? JSONSerialization.data(withJSONObject: inner) else {
+            KGLog.shared.stage("r3 明文序列化失败")
+            return nil
+        }
+        KGLog.shared.stage("r3 明文 \(plain.count)B，开始 RSA")
+        guard let pHex = KGCrypto.rsaEncryptPKCS1(plain) else {
+            KGLog.shared.stage("r3 RSA 失败")
+            return nil
+        }
+        KGLog.shared.stage("r3 RSA 完成 \(pHex.count) hex")
 
         var q: [String: String] = [
             "dfid": "-", "mid": dev.mid, "uuid": "-", "appid": KG.appidConcept,
@@ -739,9 +783,11 @@ enum KGAPI {
             "clienttime": "\(Int(Date().timeIntervalSince1970))",
             "part": "1", "platid": "1", "p": pHex,
         ]
-        let bodyForSign = q.keys.sorted().map { "\($0)=\(q[$0]!)" }.joined()
-        q["signature"] = KGCrypto.md5(KG.signSecret + bodyForSign + enc.body + KG.signSecret)
-        let ordered = q.keys.sorted().map { ($0, q[$0]!) }
+        let bodyForSign = q.keys.sorted().map { "\($0)=\(q[$0] ?? "")" }.joined()
+        let signature = KGCrypto.md5(KG.signSecret + bodyForSign + enc.body + KG.signSecret)
+        q["signature"] = signature
+        let ordered = q.keys.sorted().map { ($0, q[$0] ?? "") }
+        KGLog.shared.stage("r4 签名完成，发 POST")
 
         var headers = KG.conceptHeaders
         headers["Content-Type"] = "text/plain;charset=UTF-8"
@@ -749,12 +795,18 @@ enum KGAPI {
         guard let raw = try? await KGHTTP.data("\(KG.registerDevice)?\(KGQuery.build(ordered))",
                                                method: "POST",
                                                body: Data(enc.body.utf8),
-                                               headers: headers),
-              let decoded = KGCrypto.playlistDecrypt(raw, tempKey: enc.tempKey),
+                                               headers: headers) else {
+            KGLog.shared.stage("r5 请求失败")
+            return nil
+        }
+        KGLog.shared.stage("r5 响应 \(raw.count)B，解密")
+        guard let decoded = KGCrypto.playlistDecrypt(raw, tempKey: enc.tempKey),
               let obj = try? JSONSerialization.jsonObject(with: decoded) as? [String: Any] else {
+            KGLog.shared.stage("r5 解密/解析失败")
             return nil
         }
         let dfid = KJSON.string(KJSON.dict(obj["data"])["dfid"]).trimmingCharacters(in: .whitespaces)
+        KGLog.shared.stage("r6 dfid \(dfid.isEmpty ? "空" : "\(dfid.count) 字符")")
         if !dfid.isEmpty {
             KGSessionStore.shared.update { st in
                 st.device.dfid = dfid
@@ -781,8 +833,9 @@ enum KGAPI {
             "qrcode_txt": "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=3116&",
             "srcappid": KG.srcAppidConcept,
         ]
-        q["signature"] = KGCrypto.signParams(q, secret: KG.webSignKey)
-        let ordered = q.keys.sorted().map { ($0, q[$0]!) }
+        let qrSig = KGCrypto.signParams(q, secret: KG.webSignKey)
+        q["signature"] = qrSig
+        let ordered = q.keys.sorted().map { ($0, q[$0] ?? "") }
         guard let data = try? await KGHTTP.json("\(KG.qrCreate)?\(KGQuery.build(ordered))",
                                                 headers: KG.conceptHeaders) else { return nil }
         let key = KJSON.string(KJSON.dict(data["data"])["qrcode"]).trimmingCharacters(in: .whitespaces)
@@ -813,8 +866,9 @@ enum KGAPI {
                 "clienttime": "\(Int(Date().timeIntervalSince1970))",
                 "plat": "4", "srcappid": KG.srcAppidConcept, "qrcode": key,
             ]
-            q["signature"] = KGCrypto.signParams(q, secret: KG.webSignKey)
-            let ordered = q.keys.sorted().map { ($0, q[$0]!) }
+            let pollSig = KGCrypto.signParams(q, secret: KG.webSignKey)
+            q["signature"] = pollSig
+            let ordered = q.keys.sorted().map { ($0, q[$0] ?? "") }
             if let data = try? await KGHTTP.json("\(KG.qrCheck)?\(KGQuery.build(ordered))",
                                                  headers: KG.conceptHeaders) {
                 let d = KJSON.dict(data["data"])

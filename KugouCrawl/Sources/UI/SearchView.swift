@@ -86,7 +86,10 @@ struct SearchView: View {
                     runSearch()
                 } label: {
                     HStack(spacing: 6) {
-                        if loading { ProgressView().controlSize(.small) }
+                        ProgressView()
+                            .controlSize(.small)
+                            .opacity(loading ? 1 : 0)
+                            .frame(width: loading ? nil : 0)
                         Text(loading ? "搜索中" : "搜索")
                     }
                     .frame(maxWidth: .infinity)

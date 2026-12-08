@@ -170,7 +170,10 @@ struct DownloadView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    if model.running { ProgressView().controlSize(.small) }
+                    ProgressView()
+                        .controlSize(.small)
+                        .opacity(model.running ? 1 : 0)
+                        .frame(width: model.running ? nil : 0)
                     Text(model.running ? "运行中" : (isBatch ? "开始批量" : "开始下载"))
                 }
                 .frame(maxWidth: .infinity)

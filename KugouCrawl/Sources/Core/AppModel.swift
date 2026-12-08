@@ -142,7 +142,9 @@ final class AppModel: ObservableObject {
             })
             KGLog.shared.stage("UI: 流程返回 ok=\(outcome.ok) err=\(outcome.err ?? "-")")
             self.applyOutcome(outcome, to: jobID)
+            KGLog.shared.stage("UI: 结果已写入任务列表")
             self.running = false
+            KGLog.shared.stage("UI: running=false")
             self.refreshLibrary()
             KGLog.shared.stage("UI: 状态刷新完成")
         }
@@ -250,6 +252,7 @@ final class AppModel: ObservableObject {
     // MARK: 曲库
 
     func refreshLibrary() {
+        KGLog.shared.stage("lib: 扫描曲库")
         let dir = KGEngine.downloadsURL
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir,
@@ -281,6 +284,7 @@ final class AppModel: ObservableObject {
                                  added: values?.contentModificationDate ?? Date()))
         }
         library = items.sorted { $0.added > $1.added }
+        KGLog.shared.stage("lib: \(library.count) 首")
     }
 
     func delete(_ item: LibItem) {
