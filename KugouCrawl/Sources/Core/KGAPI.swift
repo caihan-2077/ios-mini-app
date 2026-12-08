@@ -175,6 +175,9 @@ enum KGAPI {
         if let (u, html) = try? await KGHTTP.follow(t) {
             finalURL = u.absoluteString
             page = html
+            KGLog.shared.stage("跟随跳转 → \(finalURL.prefix(80)) html=\(html.count)B")
+        } else {
+            KGLog.shared.stage("跟随跳转失败，按原串继续")
         }
 
         let query = URL(string: finalURL)?.query ?? ""
@@ -371,6 +374,7 @@ enum KGAPI {
         }
 
         let status = KJSON.int(data["status"])
+        KGLog.shared.stage("concept-v5 \(quality.short) status=\(status) errcode=\(errcode)")
         if status == 1 {
             if let s = stream(from: data, quality: quality, via: "concept-v5") { return s }
         }
@@ -442,7 +446,11 @@ enum KGAPI {
                                                 headers: KGHTTP.baseHeaders(referer: "http://m.kugou.com/")) else {
             return nil
         }
-        guard let u = nonEmpty(KJSON.string(data["url"])) else { return nil }
+        guard let u = nonEmpty(KJSON.string(data["url"])) else {
+            KGLog.shared.stage("playInfo 无直链")
+            return nil
+        }
+        KGLog.shared.stage("playInfo 拿到直链 .\(KJSON.string(data["extName"]))")
         var s = KGStream()
         s.url = u
         s.ext = nonEmpty(KJSON.string(data["extName"])) ?? "mp3"
@@ -470,7 +478,10 @@ enum KGAPI {
                                                     headers: KGHTTP.baseHeaders(referer: "http://m.kugou.com/")) else {
                 continue
             }
-            if KJSON.int(data["status"]) != 1 { continue }
+            if KJSON.int(data["status"]) != 1 {
+                KGLog.shared.stage("tracker-v2 变体不可用 status=\(KJSON.int(data["status"]))")
+                continue
+            }
             var u = ""
             if let arr = data["url"] as? [Any], let first = arr.first {
                 u = KJSON.string(first)

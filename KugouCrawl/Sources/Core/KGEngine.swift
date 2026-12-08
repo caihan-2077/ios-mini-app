@@ -51,19 +51,24 @@ enum KGEngine {
                         onProgress: (@Sendable (Double, Int) -> Void)? = nil) async -> GrabOutcome {
         let started = Date()
         var out = GrabOutcome(target: rawTarget)
+        KGLog.shared.stage("开始：\(rawTarget.prefix(60))")
         let target = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         if target.isEmpty {
             out.err = "目标为空"
             return out
         }
 
+        KGLog.shared.stage("解析目标")
         let resolved = await KGAPI.resolveTarget(target)
+        KGLog.shared.stage("目标解析：hash=\(resolved.hash.prefix(10)) from=\(resolved.from)")
         var meta = KGMeta()
 
         if resolved.hash.isEmpty {
             // 当关键词搜
             onStage?("搜索「\(target)」")
+            KGLog.shared.stage("走搜索分支")
             let hits = await KGAPI.search(target, limit: max(pick, 5))
+            KGLog.shared.stage("搜索命中 \(hits.count) 条")
             if hits.isEmpty {
                 out.err = "搜不到"
                 return out
@@ -115,6 +120,7 @@ enum KGEngine {
         }
 
         onStage?("取直链（\(quality.short)）")
+        KGLog.shared.stage("取直链 \(quality.rawValue)，hq=\(meta.hqHash != nil) sq=\(meta.sqHash != nil) res=\(meta.resHash != nil)")
         var stream = await KGAPI.getStream(meta: meta, quality: quality) { msg in
             onStage?(msg)
         }
@@ -172,13 +178,17 @@ enum KGEngine {
         }
 
         onStage?("取歌词 / 封面")
+        KGLog.shared.stage("标签/歌词阶段 ext=\(ext) writeTag=\(writeTag)")
         let lyric = await KGAPI.fetchLyric(hash: stream.hash, duration: meta.duration,
                                            name: meta.name, artist: meta.artist)
         let cover = await KGAPI.fetchCover(meta.cover)
         if writeTag {
             let payload = KGTag.Payload(title: meta.name, artist: meta.artist,
                                         album: meta.album, lyric: lyric, cover: cover)
-            if !KGTag.write(to: path, payload: payload), let lyric {
+            KGLog.shared.stage("写标签开始 cover=\(cover?.count ?? 0)B lyric=\(lyric?.count ?? 0)chars")
+            let tagged = KGTag.write(to: path, payload: payload)
+            KGLog.shared.stage("写标签结束 ok=\(tagged)")
+            if !tagged, let lyric {
                 KGTag.writeSidecarLRC(for: path, lyric: lyric)
             }
         } else if let lyric {
@@ -187,6 +197,7 @@ enum KGEngine {
 
         out.ok = true
         out.cost = Date().timeIntervalSince(started)
+        KGLog.shared.stage("单曲流程结束 成功 size=\(out.size)B")
         return out
     }
 

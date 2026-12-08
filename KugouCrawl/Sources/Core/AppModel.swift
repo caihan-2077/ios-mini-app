@@ -125,6 +125,7 @@ final class AppModel: ObservableObject {
         let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return }
         running = true
+        KGLog.shared.stage("UI: 点击下载 \(trimmed.prefix(60))")
         var job = Job(target: trimmed)
         job.state = .running
         job.message = "解析中"
@@ -139,9 +140,11 @@ final class AppModel: ObservableObject {
             }, onProgress: { p, done in
                 Task { @MainActor in self.updateJob(jobID) { $0.progress = p } }
             })
+            KGLog.shared.stage("UI: 流程返回 ok=\(outcome.ok) err=\(outcome.err ?? "-")")
             self.applyOutcome(outcome, to: jobID)
             self.running = false
             self.refreshLibrary()
+            KGLog.shared.stage("UI: 状态刷新完成")
         }
     }
 

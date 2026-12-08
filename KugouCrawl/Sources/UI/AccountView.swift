@@ -18,6 +18,7 @@ struct AccountView: View {
                         accountCard
                         loginCard
                         cookieCard
+                        diagnosticsCard
                         aboutCard
                     }
                     .padding(.horizontal, 16)
@@ -234,6 +235,41 @@ struct AccountView: View {
         .glassSurface(corner: 22)
     }
 
+    // MARK: 诊断
+
+    @State private var showDiagnostics = false
+
+    private var diagnosticsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("诊断日志").font(.system(size: 13, weight: .semibold))
+            Text("每次下载的每个阶段都写进 Documents/kugou-run.log；崩溃时信号也会记在里面。闪退后先来这里看最后一行。")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button {
+                    showDiagnostics = true
+                } label: {
+                    Text("查看日志").frame(maxWidth: .infinity).padding(.vertical, 11)
+                }
+                .buttonStyle(.plain)
+                .glassSurface(corner: 16, tint: Color.accentColor.opacity(0.35), interactive: true)
+
+                ShareLink(item: KGLog.fileURL) {
+                    Text("导出").frame(width: 62).padding(.vertical, 11)
+                }
+                .buttonStyle(.plain)
+                .glassSurface(corner: 16, interactive: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassSurface(corner: 22)
+        .sheet(isPresented: $showDiagnostics) {
+            DiagnosticsView()
+        }
+    }
+
     // MARK: 关于
 
     private var aboutCard: some View {
@@ -263,5 +299,39 @@ struct AccountView: View {
                 .font(.system(size: 11))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+
+struct DiagnosticsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.system(size: 9, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .textSelection(.enabled)
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("诊断日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        UIPasteboard.general.string = text
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .onAppear { text = KGLog.shared.readLog() }
     }
 }
