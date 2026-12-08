@@ -210,7 +210,7 @@ enum KGAPI {
         }
 
         if let mix = firstMatch(#"mixsong/([0-9A-Za-z]+)\.html"#, in: finalURL) {
-            return KGResolved(mixID: mix, albumID: album, from: "mixsong")
+            return KGResolved(albumID: album, mixID: mix, from: "mixsong")
         }
         return KGResolved(albumID: album, albumAudioID: audio, from: "unknown")
     }

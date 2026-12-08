@@ -144,13 +144,12 @@ enum KGCrypto {
             kSecAttrKeyClass: kSecAttrKeyClassPublic,
             kSecAttrKeySizeInBits: nData.count * 8,
         ]
-        attrs[kSecAttrCanEncrypt] = true
         var error: Unmanaged<CFError>?
         guard let key = SecKeyCreateWithData(pkcs1 as CFData, attrs as CFDictionary, &error) else {
             return nil
         }
-        guard SecKeyIsAlgorithmSupported(key, .encrypt, .PKCS1) else { return nil }
-        guard let cipher = SecKeyCreateEncryptedData(key, .PKCS1, plain as CFData, &error) as Data? else {
+        guard SecKeyIsAlgorithmSupported(key, .encrypt, .rsaEncryptionPKCS1) else { return nil }
+        guard let cipher = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, plain as CFData, &error) as Data? else {
             return nil
         }
         return cipher.hexString
