@@ -161,8 +161,8 @@ final class ESRGANRunner {
 
 /// 输出张量可能是 float32 也可能是 float16，统一按 float 读。
 private struct PlaneReader {
-    private let f32: UnsafePointer<Float>?
-    private let f16: UnsafePointer<UInt16>?
+    private let f32: UnsafeMutablePointer<Float>?
+    private let f16: UnsafeMutablePointer<UInt16>?
 
     init(_ array: MLMultiArray) {
         if array.dataType == .float32 {

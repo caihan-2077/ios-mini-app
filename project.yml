@@ -143,7 +143,7 @@ targets:
   NeuralUpscale:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "18.0"
     sources:
       - path: NeuralUpscale/Sources
     info:
