@@ -114,26 +114,55 @@ final class ESRGANRunner {
 
     // MARK: - 推理
 
+    /// 模型声明的 IO 是 Float16；万一某个版本要 Float32，这里会自动重试一次。
     private func predict(model m: SRModel, tileBuffer: RGBABuffer) throws -> MLMultiArray {
+        var lastError: Error?
+        for dtype in [MLMultiArrayDataType.float16, MLMultiArrayDataType.float32] {
+            do {
+                return try predictOnce(model: m, tileBuffer: tileBuffer, dtype: dtype)
+            } catch let e as SRError {
+                lastError = e
+            } catch {
+                lastError = SRError.predictionFailed(error.localizedDescription)
+            }
+        }
+        throw lastError ?? SRError.predictionFailed("推理没有返回结果")
+    }
+
+    private func predictOnce(model m: SRModel,
+                             tileBuffer: RGBABuffer,
+                             dtype: MLMultiArrayDataType) throws -> MLMultiArray {
         let side = m.side
         let plane = side * side
+        let shape: [NSNumber] = [1, 3, NSNumber(value: side), NSNumber(value: side)]
 
         let array: MLMultiArray
         do {
-            let shape: [NSNumber] = [1, 3, NSNumber(value: side), NSNumber(value: side)]
-            array = try MLMultiArray(shape: shape, dataType: .float32)
+            array = try MLMultiArray(shape: shape, dataType: dtype)
         } catch {
             throw SRError.predictionFailed("建输入张量失败：\(error.localizedDescription)")
         }
 
-        let dst = array.dataPointer.bindMemory(to: Float.self, capacity: plane * 3)
         let src = tileBuffer.data
-        let scale = 1.0 / 255.0
-        for i in 0..<plane {
-            let o = i * 4
-            dst[i] = Float(src[o]) * Float(scale)
-            dst[plane + i] = Float(src[o + 1]) * Float(scale)
-            dst[2 * plane + i] = Float(src[o + 2]) * Float(scale)
+        let inv = Float(1.0 / 255.0)
+        let count = plane * 3
+
+        if dtype == .float16 {
+            let dst = array.dataPointer.bindMemory(to: UInt16.self, capacity: count)
+            for i in 0..<plane {
+                let o = i * 4
+                dst[i] = Float16(Float(src[o]) * inv).bitPattern
+                dst[plane + i] = Float16(Float(src[o + 1]) * inv).bitPattern
+                dst[2 * plane + i] = Float16(Float(src[o + 2]) * inv).bitPattern
+            }
+        } else {
+            let dst = array.dataPointer.bindMemory(to: Float.self, capacity: count)
+            for i in 0..<plane {
+                let o = i * 4
+                dst[i] = Float(src[o]) * inv
+                dst[plane + i] = Float(src[o + 1]) * inv
+                dst[2 * plane + i] = Float(src[o + 2]) * inv
+            }
         }
 
         do {
