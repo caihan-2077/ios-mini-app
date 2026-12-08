@@ -2,6 +2,13 @@ name: ios-unsigned-ipa
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "只构建某个 app（all = 全部）"
+        required: false
+        default: "all"
+        type: choice
+        options: [all, KugouCrawl, NeuralUpscale, Upscale, StatusProbe, LittleApp]
   push:
     branches: [main]
 
@@ -10,24 +17,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: Plan matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        run: |
+          set -eu
+          ONLY="${{ github.event.inputs.only }}"
+          if [ -z "$ONLY" ] || [ "$ONLY" = "all" ]; then
+            echo 'matrix={"include":[{"scheme":"LittleApp","product":"LittleApp"},{"scheme":"Upscale","product":"Upscale"},{"scheme":"StatusProbe","product":"StatusProbe"},{"scheme":"NeuralUpscale","product":"NeuralUpscale"},{"scheme":"KugouCrawl","product":"KugouCrawl"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix={\"include\":[{\"scheme\":\"$ONLY\",\"product\":\"$ONLY\"}]}" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build ${{ matrix.product }}
+    needs: plan
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - scheme: LittleApp
-            product: LittleApp
-          - scheme: Upscale
-            product: Upscale
-          - scheme: StatusProbe
-            product: StatusProbe
-          - scheme: NeuralUpscale
-            product: NeuralUpscale
-          - scheme: KugouCrawl
-            product: KugouCrawl
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -56,9 +69,6 @@ jobs:
 
       - name: Generate Xcode project
         run: xcodegen generate
-
-      - name: List schemes
-        run: xcodebuild -list -project LittleSuite.xcodeproj
 
       - name: Build ${{ matrix.scheme }} (no signing)
         run: |
@@ -89,7 +99,6 @@ jobs:
           /usr/bin/zip -qry "../${{ matrix.product }}-unsigned.ipa" Payload
           cd ../..
           ls -lh build/${{ matrix.product }}-unsigned.ipa
-          unzip -l build/${{ matrix.product }}-unsigned.ipa | head -20
 
       - name: Upload ipa
         uses: actions/upload-artifact@v4
