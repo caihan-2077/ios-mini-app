@@ -1,0 +1,32 @@
+[14:43:21.069] ========== 启动 ==========
+[14:43:21.069] · App 启动
+[14:43:51.347] · UI: 点击下载 https://t1.kugou.com/21L3l6dG8V2
+[14:43:51.380] · 开始：https://t1.kugou.com/21L3l6dG8V2
+[14:43:51.381] · 解析目标
+[14:43:51.870] · 跟随跳转 → https://h5.kugou.com/v2/v-5a15aeb1/index.html?source_id=2260498051&hash=156B22E6 html=28992B
+[14:43:51.871] · 目标解析：hash=156b22e6e1 from=url-query
+[14:43:52.587] · 取直链 high，hq=true sq=true res=false
+[14:43:52.697] · playInfo 拿到直链 .mp3
+[14:43:52.699] · 下载请求 Range=0
+[14:43:53.289] · 下载返回 HTTP 200
+[14:43:53.291] · 下载完成 2894KB
+[14:43:53.291] · 标签/歌词阶段 ext=.mp3 writeTag=true
+[14:43:53.872] · 写标签开始 cover=137823B lyric=775chars
+[14:43:53.884] · 写标签结束 ok=true
+[14:43:53.884] · 单曲流程结束 成功 size=2963992B
+[14:43:53.884] · UI: 流程返回 ok=true err=-
+[14:43:53.885] · UI: 状态刷新完成
+
+!!!! CRASH signal 5
+[14:44:46.460] ========== 启动 ==========
+[14:44:46.460] · App 启动
+[14:44:54.375] · UI: 点击下载 https://t1.kugou.com/21L3l6dG8V2
+[14:44:54.403] · 开始：https://t1.kugou.com/21L3l6dG8V2
+[14:44:54.403] · 解析目标
+[14:44:54.945] · 跟随跳转 → https://h5.kugou.com/v2/v-5a15aeb1/index.html?source_id=2260498051&hash=156B22E6 html=28992B
+[14:44:54.946] · 目标解析：hash=156b22e6e1 from=url-query
+[14:44:55.466] · 取直链 high，hq=true sq=true res=false
+
+!!!! CRASH signal 5
+[14:45:07.308] ========== 启动 ==========
+[14:45:07.308] · App 启动
