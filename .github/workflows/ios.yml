@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.product }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -24,6 +24,8 @@ jobs:
             product: Upscale
           - scheme: StatusProbe
             product: StatusProbe
+          - scheme: NeuralUpscale
+            product: NeuralUpscale
     steps:
       - uses: actions/checkout@v4
 
@@ -31,6 +33,19 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Fetch ESRGAN Core ML models
+        if: matrix.scheme == 'NeuralUpscale'
+        run: |
+          set -euo pipefail
+          mkdir -p NeuralUpscale/Sources/Models
+          for m in x4plus x2plus; do
+            curl -L --fail --retry 3 --retry-delay 2 -o "/tmp/$m.zip" \
+              "https://github.com/hanxiao/real-esrgan-coreml/releases/download/v1.0.0/RealESRGAN_${m}_522_fp16.zip"
+            unzip -q -o "/tmp/$m.zip" -d NeuralUpscale/Sources/Models
+          done
+          du -sh NeuralUpscale/Sources/Models
+          ls NeuralUpscale/Sources/Models
 
       - name: Install XcodeGen
         run: |

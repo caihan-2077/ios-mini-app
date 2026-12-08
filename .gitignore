@@ -4,3 +4,6 @@ DerivedData/
 *.ipa
 .DS_Store
 *.xcodeproj/
+
+# ESRGAN 模型由 CI 下载，不进仓库
+NeuralUpscale/Sources/Models/*.mlpackage

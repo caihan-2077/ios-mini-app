@@ -1,0 +1,183 @@
+import CoreGraphics
+import CoreML
+import Foundation
+
+/// ESRGAN 引擎：522×522 定尺寸输入 + 512 图块 + 5px 边缘复制，逐块推理后拼回大图。
+/// 模型是 hanxiao/real-esrgan-coreml 转好的 fp16 mlpackage（BSD-3 权重）。
+final class ESRGANRunner {
+    static let tile = 512
+    static let pad = 5
+    static let maxOutputSide = 4096
+
+    func run(cg: CGImage,
+             scale: Int,
+             progress: (Double, String) -> Void,
+             isCancelled: () -> Bool) throws -> CGImage {
+
+        let factor = scale == 2 ? 2 : 4
+        let modelName = factor == 2 ? "RealESRGAN_x2plus_522_fp16" : "RealESRGAN_x4plus_522_fp16"
+        let side = Self.tile + Self.pad * 2
+
+        progress(0.02, "加载模型…")
+        let m = try ModelStore.shared.model(named: modelName, factor: factor, side: side)
+
+        var source = cg
+        var w = cg.width
+        var h = cg.height
+
+        // 超大图先降采样，保证输出长边落在上限内，避免 jetsam
+        let cappedInputSide = Double(Self.maxOutputSide) / Double(factor)
+        let longSide = Double(max(w, h))
+        if longSide > cappedInputSide {
+            let ratio = cappedInputSide / longSide
+            let nw = max(1, Int(Double(w) * ratio))
+            let nh = max(1, Int(Double(h) * ratio))
+            progress(0.05, "先降到 \(nw)×\(nh)…")
+            guard let small = ImageBridge.resized(cg, width: nw, height: nh) else {
+                throw SRError.bufferFailed
+            }
+            source = small
+            w = nw
+            h = nh
+        }
+
+        guard let src = ImageBridge.buffer(from: source) else { throw SRError.bufferFailed }
+        let padded = src.padded(by: Self.pad)
+
+        let ow = w * factor
+        let oh = h * factor
+        let out = RGBABuffer(width: ow, height: oh)
+
+        let cols = (w + Self.tile - 1) / Self.tile
+        let rows = (h + Self.tile - 1) / Self.tile
+        let total = max(1, cols * rows)
+        var done = 0
+        let began = Date()
+
+        for ty in stride(from: 0, to: h, by: Self.tile) {
+            for tx in stride(from: 0, to: w, by: Self.tile) {
+                if isCancelled() { throw SRError.cancelled }
+
+                try autoreleasepool {
+                    let tileBuf = RGBABuffer(width: side, height: side)
+                    let srcRowBytes = padded.width * 4
+                    let dstRowBytes = side * 4
+                    for r in 0..<side {
+                        memcpy(tileBuf.data + r * dstRowBytes,
+                               padded.data + (ty + r) * srcRowBytes + tx * 4,
+                               dstRowBytes)
+                    }
+
+                    let output = try predict(model: m, tileBuffer: tileBuf)
+
+                    let crop = Self.pad * factor
+                    let outSide = m.side * factor
+                    let planeStride = outSide * outSide
+                    let coreW = min(Self.tile, w - tx) * factor
+                    let coreH = min(Self.tile, h - ty) * factor
+                    let reader = PlaneReader(output)
+
+                    for r in 0..<coreH {
+                        let srcBase = (crop + r) * outSide + crop
+                        let dstBase = ((ty * factor + r) * ow + tx * factor) * 4
+                        for x in 0..<coreW {
+                            let i = srcBase + x
+                            let o = dstBase + x * 4
+                            out.data[o] = Self.u8(reader.get(i))
+                            out.data[o + 1] = Self.u8(reader.get(planeStride + i))
+                            out.data[o + 2] = Self.u8(reader.get(2 * planeStride + i))
+                            out.data[o + 3] = 255
+                        }
+                    }
+                }
+
+                done += 1
+                let elapsed = Date().timeIntervalSince(began)
+                let perTile = elapsed / Double(done)
+                let remain = perTile * Double(total - done)
+                progress(0.05 + 0.9 * Double(done) / Double(total),
+                         String(format: "图块 %d/%d · 剩余 %.0f s", done, total, remain))
+            }
+        }
+
+        progress(0.97, "合成输出…")
+        guard let big = out.makeCGImage() else { throw SRError.bufferFailed }
+
+        // 3× 用 4× 模型出图后缩到 3×，比串联 1.5× 干净
+        if factor != scale {
+            let tw = w * scale
+            let th = h * scale
+            if let scaled = ImageBridge.resized(big, width: tw, height: th) { return scaled }
+        }
+        return big
+    }
+
+    // MARK: - 推理
+
+    private func predict(model m: SRModel, tileBuffer: RGBABuffer) throws -> MLMultiArray {
+        let side = m.side
+        let plane = side * side
+
+        let array: MLMultiArray
+        do {
+            let shape: [NSNumber] = [1, 3, NSNumber(value: side), NSNumber(value: side)]
+            array = try MLMultiArray(shape: shape, dataType: .float32)
+        } catch {
+            throw SRError.predictionFailed("建输入张量失败：\(error.localizedDescription)")
+        }
+
+        let dst = array.dataPointer.bindMemory(to: Float.self, capacity: plane * 3)
+        let src = tileBuffer.data
+        let scale = 1.0 / 255.0
+        for i in 0..<plane {
+            let o = i * 4
+            dst[i] = Float(src[o]) * Float(scale)
+            dst[plane + i] = Float(src[o + 1]) * Float(scale)
+            dst[2 * plane + i] = Float(src[o + 2]) * Float(scale)
+        }
+
+        do {
+            let provider = try MLDictionaryFeatureProvider(
+                dictionary: [m.inputName: MLFeatureValue(multiArray: array)])
+            let result = try m.model.prediction(from: provider)
+            guard let ma = result.featureValue(for: m.outputName)?.multiArrayValue else {
+                throw SRError.predictionFailed("输出为空")
+            }
+            return ma
+        } catch let e as SRError {
+            throw e
+        } catch {
+            throw SRError.predictionFailed(error.localizedDescription)
+        }
+    }
+
+    @inline(__always)
+    private static func u8(_ v: Float) -> UInt8 {
+        if v <= 0 { return 0 }
+        if v >= 1 { return 255 }
+        return UInt8(v * 255 + 0.5)
+    }
+}
+
+/// 输出张量可能是 float32 也可能是 float16，统一按 float 读。
+private struct PlaneReader {
+    private let f32: UnsafePointer<Float>?
+    private let f16: UnsafePointer<UInt16>?
+
+    init(_ array: MLMultiArray) {
+        if array.dataType == .float32 {
+            f32 = array.dataPointer.bindMemory(to: Float.self, capacity: array.count)
+            f16 = nil
+        } else {
+            f32 = nil
+            f16 = array.dataPointer.bindMemory(to: UInt16.self, capacity: array.count)
+        }
+    }
+
+    @inline(__always)
+    func get(_ index: Int) -> Float {
+        if let p = f32 { return p[index] }
+        if let p = f16 { return Float(Float16(bitPattern: p[index])) }
+        return 0
+    }
+}

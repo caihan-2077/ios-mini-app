@@ -7,6 +7,7 @@
 | `LittleApp` | 服务器状态探测 | WKWebView 内嵌状态页 |
 | `Upscale` | 画质放大 | Swift 版 upscale.py（Accelerate） |
 | `StatusProbe` | 服务器状态 | 原生单次查询：输入地址 → 握手 + status → 显示人数/版本/延迟 |
+| `NeuralUpscale` | AI 超分 | ESRGAN(Core ML) + Anime4K Metal 双引擎，2/3/4×，液态玻璃 UI |
 
 在 GitHub Actions 的 macOS runner 上构建**未签名 ipa**（不上架 App Store，随后用 Sideloadly / AltStore / 自有证书重签安装）。
 
