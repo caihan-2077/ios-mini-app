@@ -9,11 +9,8 @@ on:
         default: "all"
         type: choice
         options: [all, KugouCrawl, NeuralUpscale, Upscale, StatusProbe, LittleApp]
-  push:
-    branches: [main]
-
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.inputs.only }}
   cancel-in-progress: true
 
 jobs:
