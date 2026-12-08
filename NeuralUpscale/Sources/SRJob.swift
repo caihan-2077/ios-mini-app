@@ -42,18 +42,22 @@ final class SRJob: ObservableObject {
             let outcome: Result<UIImage, Error>
             do {
                 guard let cg = ImageBridge.upright(image) else { throw SRError.noImage }
+                let plan = SRPlan.make(sourceW: cg.width,
+                                       sourceH: cg.height,
+                                       scale: options.scale,
+                                       engine: options.engine)
                 let rendered: CGImage
                 switch options.engine {
                 case .esrgan:
                     rendered = try self.esrgan.run(cg: cg,
-                                                   scale: options.scale,
+                                                   plan: plan,
                                                    progress: { fraction, text in
                                                        self.publish(fraction, text)
                                                    },
                                                    isCancelled: { self.isCancelled() })
                 case .anime4kMetal:
                     rendered = try self.metal.run(cg: cg,
-                                                  scale: options.scale,
+                                                  plan: plan,
                                                   deblur: options.deblur,
                                                   darken: options.darken,
                                                   progress: { fraction, text in

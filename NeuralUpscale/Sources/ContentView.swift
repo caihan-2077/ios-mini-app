@@ -126,19 +126,22 @@ struct ContentView: View {
     }
 
     private func sizeLine(_ image: UIImage) -> some View {
-        let w = Int(image.size.width)
-        let h = Int(image.size.height)
-        let engine = content.engine
-        let outSide = max(w, h) * scale
-        let capped = engine == .esrgan && outSide > ESRGANRunner.maxOutputSide
-        return HStack(spacing: 6) {
-            Text("\(w)×\(h)")
-            Text("→")
-            Text("\(w * scale)×\(h * scale)")
-            if capped {
-                Text("（ESRGAN 会先降采样到长边 \(ESRGANRunner.maxOutputSide)）")
+        let pw = Int((image.size.width * image.scale).rounded())
+        let ph = Int((image.size.height * image.scale).rounded())
+        let plan = SRPlan.make(sourceW: pw, sourceH: ph, scale: scale, engine: content.engine)
+
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text("\(pw)×\(ph)")
+                Text("→")
+                Text("\(plan.outputW)×\(plan.outputH)")
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
             }
-            Spacer()
+            if plan.capped {
+                Text(String(format: "受内存上限（长边 %d）限制：实际 %.2f×，原图先缩到 %d×%d",
+                            SRPlan.maxOutputSide, plan.effectiveScale, plan.inputW, plan.inputH))
+            }
         }
         .font(.caption)
         .foregroundStyle(.white.opacity(0.55))
@@ -229,11 +232,11 @@ struct ContentView: View {
     private func resultCard(_ image: UIImage) -> some View {
         VStack(spacing: 10) {
             HStack {
-                Text("结果 \(Int(image.size.width))×\(Int(image.size.height))")
+                Text("结果 \(Int((image.size.width * image.scale).rounded()))×\(Int((image.size.height * image.scale).rounded()))")
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.8))
                 Spacer()
-                Text("点图切换原图/结果")
+                Text("点图切换 · 屏幕上等比缩放")
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.45))
             }

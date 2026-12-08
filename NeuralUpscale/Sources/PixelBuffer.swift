@@ -8,6 +8,7 @@ final class RGBABuffer {
     let width: Int
     let height: Int
     private(set) var data: UnsafeMutablePointer<UInt8>
+    private var transferred = false
     var bytes: Int { width * height * 4 }
 
     init(width: Int, height: Int) {
@@ -18,7 +19,9 @@ final class RGBABuffer {
         data.initialize(repeating: 255, count: count)
     }
 
-    deinit { data.deallocate() }
+    deinit {
+        if !transferred { data.deallocate() }
+    }
 
     func makeCGImage() -> CGImage? {
         let count = bytes
@@ -32,6 +35,36 @@ final class RGBABuffer {
                        bytesPerRow: width * 4,
                        space: CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: info,
+                       provider: provider,
+                       decode: nil,
+                       shouldInterpolate: false,
+                       intent: .defaultIntent)
+    }
+
+    /// 零拷贝交给 CGImage：所有权转移给 CGDataProvider，编码/缩放完由它 free。
+    /// 大图（8192² = 268 MB）这样能省掉一整份拷贝。
+    func makeCGImageTakingOwnership() -> CGImage? {
+        guard !transferred else { return nil }
+        transferred = true
+        let owner = BufferOwner(pointer: data, count: bytes)
+        let info = Unmanaged.passRetained(owner).toOpaque()
+        guard let provider = CGDataProvider(dataInfo: info,
+                                            data: data,
+                                            size: bytes,
+                                            releaseData: { info, _, _ in
+                                                guard let info else { return }
+                                                Unmanaged<BufferOwner>.fromOpaque(info).release()
+                                            }) else {
+            return nil
+        }
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        return CGImage(width: width,
+                       height: height,
+                       bitsPerComponent: 8,
+                       bitsPerPixel: 32,
+                       bytesPerRow: width * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: bitmapInfo,
                        provider: provider,
                        decode: nil,
                        shouldInterpolate: false,
@@ -107,5 +140,21 @@ enum ImageBridge {
         let scaled = ci.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
         let ctx = CIContext(options: [.useSoftwareRenderer: false])
         return ctx.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+}
+
+/// 持有像素内存，CGDataProvider 释放时触发 dealloc。
+private final class BufferOwner {
+    private let pointer: UnsafeMutablePointer<UInt8>
+    private let count: Int
+
+    init(pointer: UnsafeMutablePointer<UInt8>, count: Int) {
+        self.pointer = pointer
+        self.count = count
+    }
+
+    deinit {
+        pointer.deallocate()
+        _ = count
     }
 }

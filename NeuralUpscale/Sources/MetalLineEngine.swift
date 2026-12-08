@@ -24,7 +24,7 @@ final class MetalLineEngine {
     var available: Bool { pipeline != nil && queue != nil }
 
     func run(cg: CGImage,
-             scale: Int,
+             plan: SRPlan,
              deblur: Double,
              darken: Double,
              progress: (Double, String) -> Void,
@@ -33,22 +33,27 @@ final class MetalLineEngine {
         guard available else { throw SRError.predictionFailed("Metal 管线没有建起来") }
         if isCancelled() { throw SRError.cancelled }
 
-        let targetW = cg.width * scale
-        let targetH = cg.height * scale
-        progress(0.15, "Lanczos 放大到 \(targetW)×\(targetH)…")
+        var base = cg
+        if cg.width != plan.inputW || cg.height != plan.inputH {
+            progress(0.08, "校准到 \(plan.inputW)×\(plan.inputH)…")
+            guard let resized = ImageBridge.resized(cg, width: plan.inputW, height: plan.inputH) else {
+                throw SRError.bufferFailed
+            }
+            base = resized
+        }
 
-        guard let upscaled = ImageBridge.resized(cg, width: targetW, height: targetH) else {
+        progress(0.2, "Lanczos 放大到 \(plan.outputW)×\(plan.outputH)…")
+        guard let upscaled = ImageBridge.resized(base, width: plan.outputW, height: plan.outputH) else {
             throw SRError.bufferFailed
         }
         if isCancelled() { throw SRError.cancelled }
 
         progress(0.55, "线条强化（Metal）…")
         guard let buffer = ImageBridge.buffer(from: upscaled) else { throw SRError.bufferFailed }
-
         try enhance(buffer: buffer, deblur: deblur, darken: darken)
 
-        progress(0.9, "收尾…")
-        guard let out = buffer.makeCGImage() else { throw SRError.bufferFailed }
+        progress(0.92, "收尾…")
+        guard let out = buffer.makeCGImageTakingOwnership() else { throw SRError.bufferFailed }
         return out
     }
 

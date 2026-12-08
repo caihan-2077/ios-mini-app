@@ -10,37 +10,29 @@ final class ESRGANRunner {
     static let maxOutputSide = 4096
 
     func run(cg: CGImage,
-             scale: Int,
+             plan: SRPlan,
              progress: (Double, String) -> Void,
              isCancelled: () -> Bool) throws -> CGImage {
 
-        let factor = scale == 2 ? 2 : 4
+        let factor = plan.factor
         let modelName = factor == 2 ? "RealESRGAN_x2plus_522_fp16" : "RealESRGAN_x4plus_522_fp16"
         let side = Self.tile + Self.pad * 2
 
         progress(0.02, "加载模型…")
         let m = try ModelStore.shared.model(named: modelName, factor: factor, side: side)
 
+        // 按内存预算校准输入尺寸（长边 = 上限 / factor），大图不会把 buffer 撑爆
         var source = cg
-        var w = cg.width
-        var h = cg.height
-
-        // 超大图先降采样，保证输出长边落在上限内，避免 jetsam
-        let cappedInputSide = Double(Self.maxOutputSide) / Double(factor)
-        let longSide = Double(max(w, h))
-        if longSide > cappedInputSide {
-            let ratio = cappedInputSide / longSide
-            let nw = max(1, Int(Double(w) * ratio))
-            let nh = max(1, Int(Double(h) * ratio))
-            progress(0.05, "先降到 \(nw)×\(nh)…")
-            guard let small = ImageBridge.resized(cg, width: nw, height: nh) else {
+        if cg.width != plan.inputW || cg.height != plan.inputH {
+            progress(0.05, "校准到 \(plan.inputW)×\(plan.inputH)…")
+            guard let resized = ImageBridge.resized(cg, width: plan.inputW, height: plan.inputH) else {
                 throw SRError.bufferFailed
             }
-            source = small
-            w = nw
-            h = nh
+            source = resized
         }
 
+        let w = plan.inputW
+        let h = plan.inputH
         guard let src = ImageBridge.buffer(from: source) else { throw SRError.bufferFailed }
         let padded = src.padded(by: Self.pad)
 
@@ -101,13 +93,13 @@ final class ESRGANRunner {
         }
 
         progress(0.97, "合成输出…")
-        guard let big = out.makeCGImage() else { throw SRError.bufferFailed }
+        guard let big = out.makeCGImageTakingOwnership() else { throw SRError.bufferFailed }
 
-        // 3× 用 4× 模型出图后缩到 3×，比串联 1.5× 干净
-        if factor != scale {
-            let tw = w * scale
-            let th = h * scale
-            if let scaled = ImageBridge.resized(big, width: tw, height: th) { return scaled }
+        // 3× 走 4× 出图再缩、或 2× 出图再补 1.5×；2×/4× 时尺寸已经对
+        if big.width != plan.outputW || big.height != plan.outputH {
+            if let scaled = ImageBridge.resized(big, width: plan.outputW, height: plan.outputH) {
+                return scaled
+            }
         }
         return big
     }
