@@ -1,7 +1,6 @@
 import Foundation
 import CommonCrypto
 import CryptoKit
-import Security
 
 /// 签名与加密：对应脚本里的 md5 / sign_params / sign_key / AES-CBC / RSA PKCS#1 v1.5。
 enum KGCrypto {
@@ -126,33 +125,36 @@ enum KGCrypto {
         return (n.content.hexString, e.content.hexString)
     }
 
-    /// 用系统 Security 框架做 PKCS#1 v1.5 加密，返回小写 hex。
+    /// PKCS#1 v1.5 加密（纯 Swift 大数模幂，等价脚本里的 pow(int(em), e, n)）。
+    /// 不用 Security 框架：模数 DER 带前导 0x00 时 SecKeyCreateWithData 会因位数不符直接断言。
     static func rsaEncryptPKCS1(_ plain: Data, pem: String = KG.conceptPublicKeyPEM) -> String? {
         guard let comps = rsaPublicComponents(pem: pem),
               let nData = Data(hexString: comps.modulus),
               let eData = Data(hexString: comps.exponent) else { return nil }
-        // 组 PKCS#1 RSAPublicKey DER：SEQUENCE { INTEGER n, INTEGER e }
-        var body = Data()
-        body.append(derInteger(nData))
-        body.append(derInteger(eData))
-        var pkcs1 = Data([0x30])
-        pkcs1.append(derLength(body.count))
-        pkcs1.append(body)
 
-        var attrs: [CFString: Any] = [
-            kSecAttrKeyType: kSecAttrKeyTypeRSA,
-            kSecAttrKeyClass: kSecAttrKeyClassPublic,
-            kSecAttrKeySizeInBits: nData.count * 8,
-        ]
-        var error: Unmanaged<CFError>?
-        guard let key = SecKeyCreateWithData(pkcs1 as CFData, attrs as CFDictionary, &error) else {
-            return nil
+        let modulus = BigUInt(bytes: nData)
+        let k = modulus.byteCount
+        guard k > 11, plain.count <= k - 11 else { return nil }
+
+        // EM = 0x00 || 0x02 || PS(非零随机, 长度 k-3-len) || 0x00 || M
+        var em = Data([0x00, 0x02])
+        let padLength = k - 3 - plain.count
+        var pad = Data()
+        pad.reserveCapacity(padLength)
+        while pad.count < padLength {
+            let b = UInt8.random(in: 1...255)
+            pad.append(b)
         }
-        guard SecKeyIsAlgorithmSupported(key, .encrypt, .rsaEncryptionPKCS1) else { return nil }
-        guard let cipher = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, plain as CFData, &error) as Data? else {
-            return nil
-        }
-        return cipher.hexString
+        em.append(pad)
+        em.append(0x00)
+        em.append(plain)
+
+        var exponent: UInt64 = 0
+        for byte in eData { exponent = (exponent << 8) | UInt64(byte) }
+
+        let base = BigUInt(bytes: em)
+        let cipher = BigUInt.modExp(base: base, exponent: exponent, modulus: modulus)
+        return cipher.data(byteCount: k).hexString
     }
 
     private static func derInteger(_ raw: Data) -> Data {
@@ -253,5 +255,150 @@ enum KGQuery {
             }
         }
         return nil
+    }
+}
+
+// MARK: - 极简大数（只服务 PKCS#1：乘、减、比较、取模、模幂）
+
+struct BigUInt {
+    private(set) var limbs: [UInt32]   // 小端，32 位一节
+
+    init(limbs: [UInt32] = [0]) {
+        self.limbs = BigUInt.normalize(limbs)
+    }
+
+    init(bytes: Data) {
+        let arr = [UInt8](bytes)
+        var out: [UInt32] = []
+        var i = arr.count
+        while i > 0 {
+            let start = max(0, i - 4)
+            var v: UInt32 = 0
+            for j in start..<i { v = (v << 8) | UInt32(arr[j]) }
+            out.append(v)
+            i = start
+        }
+        self.limbs = BigUInt.normalize(out)
+    }
+
+    /// 去掉前导零后的字节长度（PKCS#1 里的 k）
+    var byteCount: Int {
+        guard let top = limbs.last else { return 0 }
+        var bytes = (limbs.count - 1) * 4
+        var t = top
+        while t > 0 {
+            bytes += 1
+            t >>= 8
+        }
+        return bytes
+    }
+
+    /// 大端输出，定长 byteCount（不足补前导零）
+    func data(byteCount: Int) -> Data {
+        var out: [UInt8] = []
+        out.reserveCapacity(limbs.count * 4)
+        for limb in limbs.reversed() {
+            out.append(UInt8((limb >> 24) & 0xff))
+            out.append(UInt8((limb >> 16) & 0xff))
+            out.append(UInt8((limb >> 8) & 0xff))
+            out.append(UInt8(limb & 0xff))
+        }
+        while out.count > byteCount, out.first == 0 { out.removeFirst() }
+        if out.count < byteCount {
+            out.insert(contentsOf: [UInt8](repeating: 0, count: byteCount - out.count), at: 0)
+        }
+        return Data(out)
+    }
+
+    static func normalize(_ input: [UInt32]) -> [UInt32] {
+        var v = input
+        while v.count > 1 && v.last == 0 { v.removeLast() }
+        if v.isEmpty { v = [0] }
+        return v
+    }
+
+    static func compare(_ a: [UInt32], _ b: [UInt32]) -> Int {
+        let x = normalize(a)
+        let y = normalize(b)
+        if x.count != y.count { return x.count < y.count ? -1 : 1 }
+        var i = x.count - 1
+        while i >= 0 {
+            if x[i] != y[i] { return x[i] < y[i] ? -1 : 1 }
+            i -= 1
+        }
+        return 0
+    }
+
+    static func subtract(_ a: [UInt32], _ b: [UInt32]) -> [UInt32] {
+        var out = a
+        var borrow: Int64 = 0
+        for i in 0..<out.count {
+            let bv = i < b.count ? Int64(b[i]) : 0
+            var value = Int64(out[i]) - bv - borrow
+            if value < 0 {
+                value += 4_294_967_296
+                borrow = 1
+            } else {
+                borrow = 0
+            }
+            out[i] = UInt32(truncatingIfNeeded: value)
+        }
+        return normalize(out)
+    }
+
+    static func multiply(_ a: [UInt32], _ b: [UInt32]) -> [UInt32] {
+        var out = [UInt32](repeating: 0, count: a.count + b.count + 1)
+        for i in 0..<a.count {
+            var carry: UInt64 = 0
+            for j in 0..<b.count {
+                let cur = UInt64(a[i]) * UInt64(b[j]) + UInt64(out[i + j]) + carry
+                out[i + j] = UInt32(truncatingIfNeeded: cur)
+                carry = cur >> 32
+            }
+            var index = i + b.count
+            while carry > 0 && index < out.count {
+                let cur = UInt64(out[index]) + carry
+                out[index] = UInt32(truncatingIfNeeded: cur)
+                carry = cur >> 32
+                index += 1
+            }
+        }
+        return normalize(out)
+    }
+
+    /// 逐位移位减法求余
+    static func modulo(_ x: [UInt32], _ m: [UInt32]) -> [UInt32] {
+        let divisor = normalize(m)
+        let value = normalize(x)
+        if compare(value, divisor) < 0 { return value }
+        var r: [UInt32] = [0]
+        var bit = value.count * 32 - 1
+        while bit >= 0 {
+            var carry: UInt32 = 0
+            for i in 0..<r.count {
+                let next = r[i] >> 31
+                r[i] = (r[i] << 1) | carry
+                carry = next
+            }
+            if carry != 0 { r.append(carry) }
+            let bitValue = (value[bit / 32] >> UInt32(bit % 32)) & 1
+            if bitValue == 1 { r[0] |= 1 }
+            if compare(r, divisor) >= 0 { r = subtract(r, divisor) }
+            bit -= 1
+        }
+        return normalize(r)
+    }
+
+    static func modExp(base: BigUInt, exponent: UInt64, modulus: BigUInt) -> BigUInt {
+        let m = normalize(modulus.limbs)
+        var result: [UInt32] = [1]
+        var b = modulo(base.limbs, m)
+        var e = exponent
+        while e > 0 {
+            if e & 1 == 1 { result = modulo(multiply(result, b), m) }
+            b = modulo(multiply(b, b), m)
+            e >>= 1
+        }
+        return BigUInt(limbs: result)
     }
 }
