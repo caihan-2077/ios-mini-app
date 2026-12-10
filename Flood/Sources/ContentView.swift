@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @State private var host = ""
@@ -51,7 +52,18 @@ struct ContentView: View {
                     logSection
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Status 压测")
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button {
+                        hideKeyboard()
+                    } label: {
+                        Text("完成").fontWeight(.semibold)
+                    }
+                }
+            }
             .onReceive(ticker) { _ in
                 snapshot = engine.snapshot()
             }
@@ -85,6 +97,8 @@ struct ContentView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
+                .submitLabel(.done)
+                .onSubmit { hideKeyboard() }
 
             HStack {
                 Text("端口")
@@ -467,11 +481,18 @@ struct ContentView: View {
 
     // MARK: 动作
 
+    /// numberPad 没有回车键，必须显式让第一响应者辞职，否则键盘收不起来
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+    }
+
     private var activeProxyCount: Int {
         proxies.filter { $0.isValid }.count
     }
 
     private func startRun() {
+        hideKeyboard()
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             alertText = "先填目标域名或 IP。"
@@ -513,6 +534,7 @@ struct ContentView: View {
     }
 
     private func testConnection(_ node: Socks5.Node) {
+        hideKeyboard()
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             alertText = "先在「目标」里填域名或 IP，再测节点。"
