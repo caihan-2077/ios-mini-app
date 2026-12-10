@@ -216,6 +216,9 @@ final class FloodEngine: ObservableObject {
     private var config = Config()
     private var nodes: [String] = []
     private var handshakeHost = ""
+    /// 真实要连的 (主机, 端口) 列表：有 SRV 时是 SRV 给的 target:port，
+    /// 否则是用户填的域名:端口。直连和代理都用它——SRV 端口在代理模式下同样必须生效。
+    private var hubTargets: [(host: String, port: UInt16)] = []
     private var plannedProtocol: Int32 = -1
     private var running = false
     private var phase = "空闲"
@@ -367,38 +370,48 @@ final class FloodEngine: ObservableObject {
                 return
             }
 
-            // 目标解析。纯代理模式下本机不需要解析：直接把域名交给节点。
-            if clamped.mode != .proxy {
-                let discovery = Resolver.discover(host: clamped.host,
-                                                  port: clamped.port,
-                                                  useSRV: clamped.useSRV,
-                                                  dnsServers: clamped.dnsServers,
-                                                  timeout: min(3, clamped.timeout)) { line in
-                    self.appendLog(line)
-                }
-                if self.isAborted() {
-                    self.appendLog("解析阶段被取消")
-                    return
-                }
-                self.config.port = discovery.port
-                self.lock.lock()
-                self.handshakeHost = discovery.host
-                self.nodes = discovery.nodes
-                self.srvLines = discovery.srv.map {
-                    "\($0.target):\($0.port)  prio \($0.priority)  weight \($0.weight)"
-                }
-                for ip in discovery.nodes { self.perNode[ip] = [0, 0] }
-                self.lock.unlock()
-                if discovery.nodes.isEmpty {
-                    self.appendLog("没有解析到 A/AAAA 记录；直连通道会全部失败，代理通道不受影响")
-                } else {
-                    self.appendLog("目标 \(discovery.host):\(discovery.port)，\(discovery.nodes.count) 个地址")
-                }
+            // 目标解析：**代理模式也要做**。很多服务器只在 SRV 里给出真实端口，
+            // 少了这一步代理会去连 25565，被对方直接回 rep=5「连接被拒绝」。
+            let discovery = Resolver.discover(host: clamped.host,
+                                              port: clamped.port,
+                                              useSRV: clamped.useSRV,
+                                              dnsServers: clamped.dnsServers,
+                                              timeout: min(3, clamped.timeout)) { line in
+                self.appendLog(line)
+            }
+            if self.isAborted() {
+                self.appendLog("解析阶段被取消")
+                return
+            }
+            self.config.port = discovery.port
+
+            let srvTargets: [(host: String, port: UInt16)] = discovery.srv.map { record in
+                var target = record.target
+                while target.hasSuffix(".") { target.removeLast() }
+                return (host: target, port: record.port)
+            }
+            let connectTargets: [(host: String, port: UInt16)] = srvTargets.isEmpty
+                ? [(host: discovery.host, port: discovery.port)] : srvTargets
+
+            self.lock.lock()
+            self.handshakeHost = discovery.host
+            self.nodes = clamped.mode == .proxy ? [] : discovery.nodes
+            self.hubTargets = connectTargets
+            self.srvLines = discovery.srv.map {
+                "\($0.target):\($0.port)  prio \($0.priority)  weight \($0.weight)"
+            }
+            for ip in discovery.nodes { self.perNode[ip] = [0, 0] }
+            self.lock.unlock()
+
+            let targetText = connectTargets
+                .map { "\($0.host):\($0.port)" }
+                .joined(separator: "、")
+            if clamped.mode == .proxy {
+                self.appendLog("代理 IP 模式：目标 \(targetText)，\(proxies.count) 个节点")
+            } else if discovery.nodes.isEmpty {
+                self.appendLog("没有解析到 A/AAAA 记录；直连通道会全部失败，代理通道不受影响")
             } else {
-                self.lock.lock()
-                self.handshakeHost = clamped.host
-                self.lock.unlock()
-                self.appendLog("代理 IP 模式：目标 \(clamped.host):\(clamped.port)，\(proxies.count) 个节点")
+                self.appendLog("目标 \(targetText)，\(discovery.nodes.count) 个地址")
             }
 
             var protocolID = clamped.protocolID
@@ -586,7 +599,9 @@ final class FloodEngine: ObservableObject {
         if lane.dead { return }
 
         let context = pickContext(lane)
-        guard !context.targets.isEmpty, let target = context.targets.randomElement() else { return }
+        guard !context.targets.isEmpty, let pick = context.targets.randomElement() else { return }
+        let target = pick.host
+        let targetPort = pick.port
 
         let gate = lane.gate
         // 唯一的并发准入点：拿不到闸门就记一次跳过，绝不超发
@@ -608,6 +623,7 @@ final class FloodEngine: ObservableObject {
                 return
             }
             let outcome = self.performProbe(lane: lane, target: target,
+                                            port: targetPort,
                                             host: context.host,
                                             protocolID: context.protocolID,
                                             config: context.config, runID: context.runID)
@@ -622,7 +638,7 @@ final class FloodEngine: ObservableObject {
     }
 
     private struct LaneContext {
-        let targets: [String]
+        let targets: [(host: String, port: UInt16)]
         let host: String
         let protocolID: Int32
         let config: Config
@@ -632,11 +648,15 @@ final class FloodEngine: ObservableObject {
     private func pickContext(_ lane: Lane) -> LaneContext {
         lock.lock()
         defer { lock.unlock() }
-        let targets: [String]
+        let targets: [(host: String, port: UInt16)]
         if lane.proxy == nil {
-            targets = nodes
+            // 直连：已解析好的 IP + 真实端口（SRV 时是 SRV 端口）
+            targets = nodes.map { (host: $0, port: config.port) }
+        } else if !hubTargets.isEmpty {
+            // 代理：把 SRV 给的 target:port 交给节点去连；没有 SRV 就是域名:端口
+            targets = hubTargets
         } else {
-            targets = [handshakeHost.isEmpty ? config.host : handshakeHost]
+            targets = [(handshakeHost.isEmpty ? config.host : handshakeHost, config.port)]
         }
         return LaneContext(targets: targets, host: handshakeHost,
                            protocolID: plannedProtocol, config: config, runID: runID)
@@ -717,7 +737,7 @@ final class FloodEngine: ObservableObject {
 
     // MARK: 单条请求
 
-    private func performProbe(lane: Lane, target: String, host: String,
+    private func performProbe(lane: Lane, target: String, port: UInt16, host: String,
                               protocolID: Int32, config: Config,
                               runID: UInt64) -> ProbeOutcome {
         let began = Date()
@@ -728,13 +748,13 @@ final class FloodEngine: ObservableObject {
         if let proxy = lane.proxy {
             // 走代理：把域名（或 IP）交给节点去连
             let opened = Socks5.connect(node: proxy, target: target,
-                                        port: config.port, deadline: budget)
+                                        port: port, deadline: budget)
             if opened.fd < 0 {
                 return .failure(opened.error ?? "代理握手失败")
             }
             fd = opened.fd
         } else {
-            guard let endpoint = Sockets.endpoint(host: target, port: config.port,
+            guard let endpoint = Sockets.endpoint(host: target, port: port,
                                                  sockType: SOCK_STREAM) else {
                 return .failure("endpoint")
             }
@@ -759,7 +779,7 @@ final class FloodEngine: ObservableObject {
         defer { closeNow() }
         defer { unregister(fd: fd) }        // 先从登记表摘掉，再关 fd，避免 shutdown 到已复用 fd
 
-        let request = MCProtocol.handshake(host: host, port: config.port,
+        let request = MCProtocol.handshake(host: host, port: port,
                                           protocolID: protocolID, nextState: 1)
             + MCProtocol.statusRequest()
         let sent = Sockets.sendAll(fd, request, deadline: budget)
@@ -822,12 +842,14 @@ final class FloodEngine: ObservableObject {
     private func detectProtocol() -> Int32 {
         lock.lock()
         let lane = lanes.first
-        var candidates: [String] = []
+        var candidates: [(host: String, port: UInt16)] = []
         if let lane {
             if lane.proxy == nil {
-                candidates = Array(nodes.prefix(4))
+                candidates = Array(nodes.prefix(4)).map { (host: $0, port: config.port) }
+            } else if !hubTargets.isEmpty {
+                candidates = Array(hubTargets.prefix(4))
             } else {
-                candidates = [handshakeHost.isEmpty ? config.host : handshakeHost]
+                candidates = [(handshakeHost.isEmpty ? config.host : handshakeHost, config.port)]
             }
         }
         let host = handshakeHost
@@ -836,10 +858,11 @@ final class FloodEngine: ObservableObject {
         lock.unlock()
 
         guard let lane else { return -1 }
-        for target in candidates {
+        for candidate in candidates {
             if isAborted() { return -1 }
-            let outcome = performProbe(lane: lane, target: target, host: host,
-                                       protocolID: -1, config: probeConfig, runID: runID)
+            let outcome = performProbe(lane: lane, target: candidate.host, port: candidate.port,
+                                       host: host, protocolID: -1,
+                                       config: probeConfig, runID: runID)
             if case .ok(_, _, let seen) = outcome, let seen, seen > 0 {
                 return seen
             }
@@ -1002,6 +1025,7 @@ final class FloodEngine: ObservableObject {
         lanes = []
         nodes = []
         handshakeHost = ""
+        hubTargets = []
         plannedProtocol = -1
         perNode = [:]
         srvLines = []
