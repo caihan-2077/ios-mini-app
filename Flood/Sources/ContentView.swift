@@ -524,7 +524,7 @@ struct ContentView: View {
         }
         let protocolID = Int32(protocolText.filter(\.isNumber)) ?? 0
         engine.testNode(node, host: trimmed, port: port,
-                        protocolID: protocolID, timeout: 8)
+                        protocolID: protocolID, timeout: 10, useSRV: useSRV)
     }
 
     private func loadNodes() -> [Socks5.Node] {

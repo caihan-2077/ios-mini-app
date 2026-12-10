@@ -482,7 +482,7 @@ final class FloodEngine: ObservableObject {
     /// 用一条真实探针测节点：SOCKS5 握手 → 认证 → CONNECT → MC status。
     /// 结果写进 snapshot().tests，主页与节点卡片同时显示。
     func testNode(_ node: Socks5.Node, host: String, port: UInt16,
-                  protocolID: Int32, timeout: TimeInterval) {
+                  protocolID: Int32, timeout: TimeInterval, useSRV: Bool = true) {
         guard node.isValid else { return }
         let id = node.id
         lock.lock()
@@ -498,10 +498,31 @@ final class FloodEngine: ObservableObject {
                 self.finishTest(id: id, test: NodeTest(state: .fail, message: "先填目标地址"))
                 return
             }
+            // 和正式压测保持一致：端口 25565 且开了 SRV 时，测连通也要用 SRV 给的真实端口，
+            // 否则会出现「测连通被拒、开始却正常」这种自相矛盾的结果。
+            var connectHost = target
+            var connectPort = port
+            if useSRV, port == 25565, !Resolver.isIPAddress(target) {
+                let discovery = Resolver.discover(host: target, port: port,
+                                                  useSRV: true,
+                                                  dnsServers: ["223.5.5.5", "8.8.8.8"],
+                                                  timeout: 2) { line in
+                    self.appendLog(line)
+                }
+                if !discovery.srv.isEmpty {
+                    var srvTarget = discovery.srv[0].target
+                    while srvTarget.hasSuffix(".") { srvTarget.removeLast() }
+                    connectHost = srvTarget
+                    connectPort = discovery.srv[0].port
+                    self.appendLog("测连通：SRV 指到 \(srvTarget):\(connectPort)")
+                }
+            }
+
             let began = Date()
             let budget = Deadline(after: budgetSeconds)
 
-            let opened = Socks5.connect(node: node, target: target, port: port, deadline: budget)
+            let opened = Socks5.connect(node: node, target: connectHost,
+                                        port: connectPort, deadline: budget)
             guard opened.fd >= 0 else {
                 let reason = opened.error ?? "代理握手失败"
                 self.appendLog("测连通 \(node.label)：\(reason)")
@@ -511,7 +532,8 @@ final class FloodEngine: ObservableObject {
             let fd = opened.fd
             var test = NodeTest(state: .fail, message: "CONNECT 成功，但目标没有回 status")
 
-            let request = MCProtocol.handshake(host: target, port: port,
+            // 握手里的 Host 永远是用户填的原始域名（和直连逻辑一致）
+            let request = MCProtocol.handshake(host: target, port: connectPort,
                                                protocolID: protocolID, nextState: 1)
                 + MCProtocol.statusRequest()
             if Sockets.sendAll(fd, request, deadline: budget).sent >= 0 {
@@ -530,6 +552,7 @@ final class FloodEngine: ObservableObject {
                             parts.append("在线 \(online)")
                         }
                     }
+                    parts.append("\u{2192} \(connectHost):\(connectPort)")
                     test = NodeTest(state: .ok,
                                     message: parts.joined(separator: " · "),
                                     rtt: rtt,

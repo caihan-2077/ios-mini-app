@@ -85,9 +85,12 @@ enum Socks5 {
         }
     }
 
-    /// rep=1 / rep=8 时值得把「域名」换成「IPv4 字面量」再试一次
+    /// 这些 rep 值得把「域名」换成「本机解析出的 IPv4」再试一次：
+    /// - rep=1/8：节点不认域名 ATYP，或它自己的解析失败
+    /// - rep=4/5：节点那边解析到的 IP 不可用（多 A 记录踩到死地址、节点 DNS 被污染）
     private static func isRetryable(_ reason: String) -> Bool {
         reason.contains("rep=1") || reason.contains("rep=8")
+            || reason.contains("rep=4") || reason.contains("rep=5")
     }
 
     // MARK: - 对外入口
