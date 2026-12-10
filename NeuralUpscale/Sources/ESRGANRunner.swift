@@ -36,7 +36,7 @@ final class ESRGANRunner {
         guard let src = ImageBridge.buffer(from: source) else { throw SRError.bufferFailed }
         // padded 只在取块期间需要，用完立刻放掉（1080p 约 8 MB，4K 约 33 MB）
         var paddedBox: RGBABuffer? = src.padded(by: Self.pad)
-        guard let padded = paddedBox else { throw SRError.bufferFailed }
+        guard paddedBox != nil else { throw SRError.bufferFailed }
 
         let ow = w * factor
         let oh = h * factor
@@ -53,6 +53,7 @@ final class ESRGANRunner {
                 if isCancelled() { throw SRError.cancelled }
 
                 try autoreleasepool {
+                    guard let padded = paddedBox else { throw SRError.bufferFailed }
                     let tileBuf = RGBABuffer(width: side, height: side)
                     let srcRowBytes = padded.width * 4
                     let dstRowBytes = side * 4
