@@ -275,7 +275,7 @@ struct ContentView: View {
         } header: {
             Text("压力")
         } footer: {
-            Text("iOS 只有前台能跑，锁屏或切后台会被系统挂起。每条在途连接占一个线程：并发 512 约等于 512 个线程，手机发热与卡顿会明显，建议先 32 起步、逐步往上加。")
+            Text("并发上限是「软上限」：并发一打满，发送速率就自动减半（再打满再减半），不会丢任何一条请求；并发退下去之后速率会自己慢慢爬回目标值。\n\niOS 只有前台能跑，锁屏或切后台会被系统挂起。每条在途连接占一个线程：并发 512 约等于 512 个线程，手机发热与卡顿会明显，建议先 32 起步、逐步往上加。")
         }
     }
 
@@ -317,12 +317,14 @@ struct ContentView: View {
                 metric("成功率", String(format: "%.1f%%", snapshot.successRate * 100))
                 metric("超时率", String(format: "%.1f%%", snapshot.timeoutRate * 100))
                 metric("峰值并发", "\(snapshot.peakAlive)")
-                metric("降速倍数", String(format: "%.2f", snapshot.factor))
+                metric("降速倍数", String(format: "×%.2f", snapshot.factor))
                 metric("RTT 平均", snapshot.rttAvg > 0 ? String(format: "%.0f ms", snapshot.rttAvg) : "—")
                 metric("耗时", String(format: "%.1f s", snapshot.elapsed))
             }
-            if snapshot.skipped > 0 {
-                Text("因并发满跳过 \(snapshot.skipped) 条")
+            if snapshot.throttles > 0 {
+                Text(snapshot.factor > 1.01
+                     ? "并发已满 \(snapshot.throttles) 次，当前按原速率的 1/\(Int(snapshot.factor.rounded())) 发送（不丢请求）"
+                     : "并发打满过 \(snapshot.throttles) 次，速率已恢复到目标值")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

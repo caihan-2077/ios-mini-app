@@ -21,7 +21,8 @@ struct LaneStat: Identifiable {
     var timeout = 0
     var reset = 0
     var other = 0
-    var skipped = 0
+    /// 因并发打满而触发降速的次数（不再丢弃请求）
+    var throttles = 0
     var bytesIn = 0
     var bytesOut = 0
     var alive = 0
@@ -61,7 +62,8 @@ struct FloodSnapshot {
     var timeout = 0
     var reset = 0
     var other = 0
-    var skipped = 0
+    /// 因并发打满而触发降速的次数（不再丢弃请求）
+    var throttles = 0
     var bytesIn = 0
     var bytesOut = 0
     var peakAlive = 0
@@ -181,7 +183,9 @@ final class FloodEngine: ObservableObject {
         var timeout = 0
         var reset = 0
         var other = 0
-        var skipped = 0
+        var throttles = 0
+        /// 上一次因并发满降速的时刻，避免同一波堵车被连续减半几十次
+        var lastThrottleAt = Date.distantPast
         var bytesIn = 0
         var bytesOut = 0
         var queued = 0
@@ -257,7 +261,7 @@ final class FloodEngine: ObservableObject {
 
         var stats: [LaneStat] = []
         var started = 0, ok = 0, timeout = 0, reset = 0, other = 0
-        var skipped = 0, bytesIn = 0, bytesOut = 0, peak = 0
+        var throttles = 0, bytesIn = 0, bytesOut = 0, peak = 0
         var rttMin = Double.infinity, rttSum = 0.0, rttMax = 0.0
 
         for lane in lanes {
@@ -267,7 +271,7 @@ final class FloodEngine: ObservableObject {
             stat.timeout = lane.timeout
             stat.reset = lane.reset
             stat.other = lane.other
-            stat.skipped = lane.skipped
+            stat.throttles = lane.throttles
             stat.bytesIn = lane.bytesIn
             stat.bytesOut = lane.bytesOut
             stat.alive = lane.queued
@@ -288,7 +292,7 @@ final class FloodEngine: ObservableObject {
             timeout += lane.timeout
             reset += lane.reset
             other += lane.other
-            skipped += lane.skipped
+            throttles += lane.throttles
             bytesIn += lane.bytesIn
             bytesOut += lane.bytesOut
             peak += lane.peak
@@ -303,7 +307,7 @@ final class FloodEngine: ObservableObject {
         snap.timeout = timeout
         snap.reset = reset
         snap.other = other
-        snap.skipped = skipped
+        snap.throttles = throttles
         snap.bytesIn = bytesIn
         snap.bytesOut = bytesOut
         snap.peakAlive = peak
@@ -627,10 +631,10 @@ final class FloodEngine: ObservableObject {
         let targetPort = pick.port
 
         let gate = lane.gate
-        // 唯一的并发准入点：拿不到闸门就记一次跳过，绝不超发
+        // 唯一的并发准入点。拿不到闸门说明并发已经打满——
+        // 不再丢这一次请求，而是把发射间隔翻倍（速率减半），等并发自己退下来。
         guard gate.wait(timeout: .now()) == .success else {
-            lock.lock(); lane.skipped += 1; lock.unlock()
-            adjustRate(lane)
+            throttle(lane)
             return
         }
 
@@ -732,6 +736,30 @@ final class FloodEngine: ObservableObject {
         }
     }
 
+    /// 并发打满时的唯一处置：把这一轮的发射间隔翻倍（= 速率减半），一条都不丢。
+    /// 冷却 0.5 秒，避免同一波堵车被连续减半几十次；并发退下去之后 adjustRate 会把它收回来。
+    private func throttle(_ lane: Lane) {
+        lock.lock()
+        let now = Date()
+        guard now.timeIntervalSince(lane.lastThrottleAt) >= 0.5 else {
+            lock.unlock()
+            return
+        }
+        lane.lastThrottleAt = now
+        let previous = lane.factor
+        let next = min(previous * 2.0, 64.0)
+        let changed = next > previous + 0.001
+        if changed { lane.factor = next }
+        lane.throttles += 1
+        let factor = lane.factor
+        let alive = lane.queued
+        let cap = lane.capAlive
+        lock.unlock()
+
+        if changed { scheduleTimer(lane) }
+        appendLog("通道 \(lane.name) 并发已满（\(alive)/\(cap)）：速率降到原来的 1/\(Int(factor.rounded()))")
+    }
+
     private func adjustRate(_ lane: Lane) {
         lock.lock()
         let fail = failureRatioLocked(lane: lane, window: 60)
@@ -739,9 +767,15 @@ final class FloodEngine: ObservableObject {
         let samples = lane.recent.count
         let elapsed = frozenElapsed ?? Date().timeIntervalSince(startDate)
         let current = lane.factor
+        let slack = lane.capAlive > 0
+            ? Double(lane.queued) / Double(lane.capAlive)
+            : 0
         var next = current
         if to > 0.30 || fail > 0.45 {
-            next = min(current * 1.15, 8.0)
+            next = min(current * 1.15, 64.0)
+        } else if slack < 0.60 && current > 1.0 {
+            // 并发已经空下来：逐步把降速倍数收回 1.0
+            next = max(current * 0.85, 1.0)
         } else if to < 0.06 && fail < 0.15 {
             next = max(current * 0.92, 1.0)
         }
