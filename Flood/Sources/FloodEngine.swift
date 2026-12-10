@@ -27,6 +27,8 @@ struct LaneStat: Identifiable {
     var bytesOut = 0
     var alive = 0
     var peakAlive = 0
+    /// 被「停止 / 熔断」强行打断、既没成功也没失败的在途请求
+    var aborted = 0
     var rttMin = Double.infinity
     var rttAvg = 0.0
     var rttMax = 0.0
@@ -66,6 +68,8 @@ struct FloodSnapshot {
     var throttles = 0
     var bytesIn = 0
     var bytesOut = 0
+    /// 被「停止 / 熔断」强行打断、既没成功也没失败的在途请求
+    var aborted = 0
     var peakAlive = 0
     var rttMin = Double.infinity
     var rttAvg = 0.0
@@ -190,6 +194,8 @@ final class FloodEngine: ObservableObject {
         var bytesOut = 0
         var queued = 0
         var peak = 0
+        /// halt / 熔断时被强行打断的在途请求数（快照，只增不减）
+        var aborted = 0
 
         var rttSum = 0.0
         var rttMin = Double.infinity
@@ -261,7 +267,7 @@ final class FloodEngine: ObservableObject {
 
         var stats: [LaneStat] = []
         var started = 0, ok = 0, timeout = 0, reset = 0, other = 0
-        var throttles = 0, bytesIn = 0, bytesOut = 0, peak = 0
+        var throttles = 0, bytesIn = 0, bytesOut = 0, peak = 0, aborted = 0
         var rttMin = Double.infinity, rttSum = 0.0, rttMax = 0.0
 
         for lane in lanes {
@@ -276,6 +282,7 @@ final class FloodEngine: ObservableObject {
             stat.bytesOut = lane.bytesOut
             stat.alive = lane.queued
             stat.peakAlive = lane.peak
+            stat.aborted = lane.aborted
             stat.rttMin = lane.rttMin
             stat.rttAvg = lane.ok > 0 ? lane.rttSum / Double(lane.ok) : 0
             stat.rttMax = lane.rttMax
@@ -296,6 +303,7 @@ final class FloodEngine: ObservableObject {
             bytesIn += lane.bytesIn
             bytesOut += lane.bytesOut
             peak += lane.peak
+            aborted += lane.aborted
             rttMin = min(rttMin, lane.rttMin)
             rttSum += lane.rttSum
             rttMax = max(rttMax, lane.rttMax)
@@ -311,6 +319,7 @@ final class FloodEngine: ObservableObject {
         snap.bytesIn = bytesIn
         snap.bytesOut = bytesOut
         snap.peakAlive = peak
+        snap.aborted = aborted
         snap.rttMin = rttMin
         snap.rttAvg = ok > 0 ? rttSum / Double(ok) : 0
         snap.rttMax = rttMax
@@ -695,6 +704,9 @@ final class FloodEngine: ObservableObject {
         abortFlag = true
         let fds = inflightFDs
         inflightFDs.removeAll()
+        // 打断之前把在途请求记账：它们既不会成功也不会失败，
+        // 不记下来的话「已发起」会比「各结果之和」大出一截，看着像丢数据
+        for lane in lanes { lane.aborted += lane.queued }
         if frozenElapsed == nil {
             frozenElapsed = max(Date().timeIntervalSince(startDate), 0.001)
         }
@@ -762,8 +774,10 @@ final class FloodEngine: ObservableObject {
 
     private func adjustRate(_ lane: Lane) {
         lock.lock()
-        let fail = failureRatioLocked(lane: lane, window: 60)
-        let to = timeoutRatioLocked(lane: lane, window: 60)
+        // 窗口 120：一次 5 秒的全黑大约会灌进 45 个超时，窗口太小时会把
+        // 95% 成功的正常运行直接判死
+        let fail = failureRatioLocked(lane: lane, window: 120)
+        let to = timeoutRatioLocked(lane: lane, window: 120)
         let samples = lane.recent.count
         let elapsed = frozenElapsed ?? Date().timeIntervalSince(startDate)
         let current = lane.factor
@@ -781,14 +795,21 @@ final class FloodEngine: ObservableObject {
         }
         let changed = abs(next - current) > 0.001
         if changed { lane.factor = next }
-        let shouldFuse = fail > 0.65 && elapsed > 5 && samples >= 40
+        // 熔断只在「先降过速、还救不回来」时才发生；
+        // 另外留一条硬刹车：成功率跌破 5% 且已经跑够 10 秒，说明是真死了
+        let triedSlowing = lane.throttles >= 2 || elapsed > 20
+        let throttles = lane.throttles
+        let slopeDeath = fail > 0.85 && to > 0.60 && triedSlowing
+                         && elapsed > 5 && samples >= 60
+        let totalDeath = fail > 0.95 && elapsed > 10 && samples >= 60
+        let shouldFuse = slopeDeath || totalDeath
         lock.unlock()
 
         if changed { scheduleTimer(lane) }
 
         if shouldFuse {
-            haltLane(lane, reason: String(format: "熔断：失败率 %.0f%%（超时 %.0f%%）",
-                                          fail * 100, to * 100))
+            haltLane(lane, reason: String(format: "熔断：失败率 %.0f%%（超时 %.0f%%，已降速 %ld 次）",
+                                          fail * 100, to * 100, throttles))
         }
     }
 

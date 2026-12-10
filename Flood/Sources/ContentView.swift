@@ -312,6 +312,7 @@ struct ContentView: View {
                 metric("成功", "\(snapshot.ok)")
                 metric("超时", "\(snapshot.timeout)")
                 metric("重置/拒绝", "\(snapshot.reset)")
+                metric("未完成", "\(snapshot.aborted)")
                 metric("实际 CPS", String(format: "%.1f", snapshot.cps))
                 metric("出向估算", String(format: "%.2f Mbps", snapshot.mbps))
                 metric("成功率", String(format: "%.1f%%", snapshot.successRate * 100))
@@ -325,6 +326,11 @@ struct ContentView: View {
                 Text(snapshot.factor > 1.01
                      ? "并发已满 \(snapshot.throttles) 次，当前按原速率的 1/\(Int(snapshot.factor.rounded())) 发送（不丢请求）"
                      : "并发打满过 \(snapshot.throttles) 次，速率已恢复到目标值")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if snapshot.aborted > 0 {
+                Text("已发起 \(snapshot.started) = 成功 \(snapshot.ok) + 超时 \(snapshot.timeout) + 重置 \(snapshot.reset) + 失败 \(snapshot.other) + 未完成 \(snapshot.aborted)")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
