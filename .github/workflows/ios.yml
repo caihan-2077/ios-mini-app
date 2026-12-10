@@ -1,6 +1,12 @@
 name: ios-unsigned-ipa
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "Flood/**"
+      - "project.yml"
+      - ".github/workflows/ios.yml"
   workflow_dispatch:
     inputs:
       only:
@@ -8,7 +14,7 @@ on:
         required: false
         default: "all"
         type: choice
-        options: [all, KugouCrawl, NeuralUpscale, Upscale, StatusProbe, LittleApp]
+        options: [all, Flood, KugouCrawl, NeuralUpscale, Upscale, StatusProbe, LittleApp]
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.inputs.only }}
   cancel-in-progress: true
@@ -24,8 +30,11 @@ jobs:
         run: |
           set -eu
           ONLY="${{ github.event.inputs.only }}"
+          if [ -z "$ONLY" ] && [ "${{ github.event_name }}" = "push" ]; then
+            ONLY="Flood"
+          fi
           if [ -z "$ONLY" ] || [ "$ONLY" = "all" ]; then
-            echo 'matrix={"include":[{"scheme":"LittleApp","product":"LittleApp"},{"scheme":"Upscale","product":"Upscale"},{"scheme":"StatusProbe","product":"StatusProbe"},{"scheme":"NeuralUpscale","product":"NeuralUpscale"},{"scheme":"KugouCrawl","product":"KugouCrawl"}]}' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"scheme":"LittleApp","product":"LittleApp"},{"scheme":"Upscale","product":"Upscale"},{"scheme":"StatusProbe","product":"StatusProbe"},{"scheme":"Flood","product":"Flood"},{"scheme":"NeuralUpscale","product":"NeuralUpscale"},{"scheme":"KugouCrawl","product":"KugouCrawl"}]}' >> "$GITHUB_OUTPUT"
           else
             echo "matrix={\"include\":[{\"scheme\":\"$ONLY\",\"product\":\"$ONLY\"}]}" >> "$GITHUB_OUTPUT"
           fi

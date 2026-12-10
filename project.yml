@@ -49,6 +49,12 @@ schemes:
         KugouCrawl: all
     run:
       config: Release
+  Flood:
+    build:
+      targets:
+        Flood: all
+    run:
+      config: Release
 
 targets:
   # ---------- 服务器状态探测（MC 状态页 + 2s 开屏） ----------
@@ -205,6 +211,39 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.placeholder.kugoucrawl
         PRODUCT_NAME: KugouCrawl
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+
+  # ---------- Status 压测（MC status 压测 + SOCKS5 多节点出口） ----------
+  Flood:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Flood/Sources
+      # 网络层与「服务器状态」共用同一份实现（MCProtocol / Resolver / Sockets 逐字节相同）
+      - path: StatusProbe/Sources/MCProtocol.swift
+      - path: StatusProbe/Sources/Resolver.swift
+      - path: StatusProbe/Sources/Sockets.swift
+    info:
+      path: Flood/Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Status压测
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIImageName: Splash
+          UIColorName: ""
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.placeholder.flood
+        PRODUCT_NAME: Flood
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
