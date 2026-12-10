@@ -138,9 +138,12 @@ enum ImageBridge {
         let sx = CGFloat(width) / CGFloat(cg.width)
         let sy = CGFloat(height) / CGFloat(cg.height)
         let scaled = ci.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
-        let ctx = CIContext(options: [.useSoftwareRenderer: false])
-        return ctx.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: width, height: height))
+        // 复用同一个 CIContext：以前每次缩放都新建一个（各自带 GPU 队列与缓存，
+        // 几十 MB 起步），连续处理两张图时内存会一层层叠上去。
+        return sharedCIContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: width, height: height))
     }
+
+    private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 }
 
 /// 持有像素内存，CGDataProvider 释放时触发 dealloc。

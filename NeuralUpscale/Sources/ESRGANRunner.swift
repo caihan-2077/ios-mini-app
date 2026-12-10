@@ -34,7 +34,9 @@ final class ESRGANRunner {
         let w = plan.inputW
         let h = plan.inputH
         guard let src = ImageBridge.buffer(from: source) else { throw SRError.bufferFailed }
-        let padded = src.padded(by: Self.pad)
+        // padded 只在取块期间需要，用完立刻放掉（1080p 约 8 MB，4K 约 33 MB）
+        var paddedBox: RGBABuffer? = src.padded(by: Self.pad)
+        guard let padded = paddedBox else { throw SRError.bufferFailed }
 
         let ow = w * factor
         let oh = h * factor
@@ -54,10 +56,20 @@ final class ESRGANRunner {
                     let tileBuf = RGBABuffer(width: side, height: side)
                     let srcRowBytes = padded.width * 4
                     let dstRowBytes = side * 4
+                    let maxRow = padded.height - 1
+                    let srcX = min(tx, padded.width) * 4
+                    // 关键：最后一个图块行/列会探出 padded 的边界。
+                    // 之前这里无条件读 side 行 × dstRowBytes 字节，1080p 的
+                    // 最后四块（ty=1024）会读到缓冲末尾之外约 3.5 MB —— 越界读，
+                    // 有时踩到未映射页就是 SIGBUS/SIGSEGV，表现成「第一张好、第二张闪退」。
+                    // 现在行号夹到 maxRow（等价于继续边缘复制），列也按剩余宽度截断。
+                    let copyLen = max(0, min(dstRowBytes, padded.width * 4 - srcX))
                     for r in 0..<side {
+                        let sy = min(ty + r, maxRow)
+                        guard copyLen > 0 else { break }
                         memcpy(tileBuf.data + r * dstRowBytes,
-                               padded.data + (ty + r) * srcRowBytes + tx * 4,
-                               dstRowBytes)
+                               padded.data + sy * srcRowBytes + srcX,
+                               copyLen)
                     }
 
                     let output = try predict(model: m, tileBuffer: tileBuf)
@@ -92,6 +104,7 @@ final class ESRGANRunner {
             }
         }
 
+        paddedBox = nil                     // 拼图前先把 padded 还给系统
         progress(0.97, "合成输出…")
         guard let big = out.makeCGImageTakingOwnership() else { throw SRError.bufferFailed }
 
