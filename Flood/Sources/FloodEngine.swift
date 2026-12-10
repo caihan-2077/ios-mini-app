@@ -490,8 +490,9 @@ final class FloodEngine: ObservableObject {
 
             let opened = Socks5.connect(node: node, target: target, port: port, deadline: budget)
             guard opened.fd >= 0 else {
-                self.finishTest(id: id, test: NodeTest(state: .fail,
-                                                       message: opened.error ?? "代理握手失败"))
+                let reason = opened.error ?? "代理握手失败"
+                self.appendLog("测连通 \(node.label)：\(reason)")
+                self.finishTest(id: id, test: NodeTest(state: .fail, message: reason))
                 return
             }
             let fd = opened.fd
@@ -524,6 +525,7 @@ final class FloodEngine: ObservableObject {
                 }
             }
             Sockets.closeGracefully(fd, drain: Deadline(after: 0.2))
+            self.appendLog("测连通 \(node.label)：\(test.message)")
             self.finishTest(id: id, test: test)
         }
     }
@@ -872,6 +874,7 @@ final class FloodEngine: ObservableObject {
             return
         }
 
+        let previousError = lane.lastError
         switch outcome {
         case let .ok(_, rtt, _):
             lane.ok += 1
@@ -904,7 +907,13 @@ final class FloodEngine: ObservableObject {
             }
             markLocked(lane, success: false, timedOut: false)
         }
+        // 错误只在「第一次出现」写进日志，避免同一种失败刷屏
+        var freshError: String?
+        if lane.lastError != previousError, let error = lane.lastError {
+            freshError = "通道 \(lane.name) 首错：\(error)"
+        }
         lock.unlock()
+        if let freshError { appendLog(freshError) }
     }
 
     private func markLocked(_ lane: Lane, success: Bool, timedOut: Bool) {

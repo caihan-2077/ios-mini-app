@@ -233,6 +233,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
+        NSLocalNetworkUsageDescription: 连接同一局域网里的 SOCKS5 代理节点需要用本地网络。
         UILaunchScreen:
           UIImageName: Splash
           UIColorName: ""
