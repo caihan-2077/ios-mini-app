@@ -1,0 +1,119 @@
+name: terminus-unsigned-ipa
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Terminus/**"
+      - ".github/workflows/terminus.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: terminus-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Terminus + Demo
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          xcodebuild -version || true
+          xcrun --sdk iphoneos --show-sdk-version || true
+          ls -d /Applications/Xcode*.app || true
+          BEST=""
+          BESTVER=""
+          for APP in /Applications/Xcode*.app; do
+            [ -d "$APP" ] || continue
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist" 2>/dev/null || echo 0)
+            if [ -z "$BEST" ] || [ "$(printf '%s\n%s\n' "$BESTVER" "$VER" | sort -V | tail -1)" = "$VER" ]; then
+              BEST="$APP"; BESTVER="$VER"
+            fi
+          done
+          if [ -n "$BEST" ]; then
+            echo "Using $BEST ($BESTVER)"
+            sudo xcode-select -s "$BEST/Contents/Developer"
+          fi
+          xcodebuild -version
+          echo "SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Build Terminus
+        id: terminus
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Terminus/Terminus.xcodeproj \
+            -scheme Terminus \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd-Terminus" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Build Demo
+        id: demo
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Terminus/demo/Demo.xcodeproj \
+            -scheme Demo \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd-Demo" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package unsigned IPAs
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ -d "$RUNNER_TEMP/dd-Terminus/Build/Products/Release-iphoneos/Terminus.app" ]; then
+            rm -rf "$RUNNER_TEMP/ipa-T/Payload"; mkdir -p "$RUNNER_TEMP/ipa-T/Payload"
+            cp -R "$RUNNER_TEMP/dd-Terminus/Build/Products/Release-iphoneos/Terminus.app" "$RUNNER_TEMP/ipa-T/Payload/"
+            (cd "$RUNNER_TEMP/ipa-T" && zip -qry "$GITHUB_WORKSPACE/out/Terminus-unsigned.ipa" Payload)
+          fi
+          if [ -d "$RUNNER_TEMP/dd-Demo/Build/Products/Release-iphoneos/Demo.app" ]; then
+            rm -rf "$RUNNER_TEMP/ipa-D/Payload"; mkdir -p "$RUNNER_TEMP/ipa-D/Payload"
+            cp -R "$RUNNER_TEMP/dd-Demo/Build/Products/Release-iphoneos/Demo.app" "$RUNNER_TEMP/ipa-D/Payload/"
+            (cd "$RUNNER_TEMP/ipa-D" && zip -qry "$GITHUB_WORKSPACE/out/Demo-unsigned.ipa" Payload)
+          fi
+          ls -la out
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Terminus-unsigned-ipa
+          path: out/*.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish release
+        if: hashFiles('out/*.ipa') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="terminus-latest"
+          NOTES="Terminus / Demo unsigned IPA from [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/*.ipa --clobber
+            gh release edit "$TAG" --target "$GITHUB_SHA" --notes "$NOTES"
+          else
+            gh release create "$TAG" out/*.ipa --target "$GITHUB_SHA" --title "Terminus latest" --notes "$NOTES"
+          fi
+
+      - name: Fail if Terminus failed to build
+        if: steps.terminus.outcome != 'success'
+        run: exit 1

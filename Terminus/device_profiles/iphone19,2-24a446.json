@@ -1,0 +1,141 @@
+{
+  "addresses": {
+    "bulk_read_ack_control_base": "0xfffffe000b740150",
+    "bulk_read_ack_data_base": "0xfffffe000b8411d0",
+    "bulk_read_control_base": "0xfffffe000b740218",
+    "bulk_read_data_base": "0xfffffe000b8412cc",
+    "host_vm_info64_control_base": "0xfffffe000b740128",
+    "host_vm_info64_data_base": "0xfffffe000b841030",
+    "host_vm_info64_size": "0x1a0",
+    "image_size": "0x49e0000",
+    "scratch_base": "0xfffffe000b9e9000",
+    "scratch_size": "0x3000",
+    "static_kernel_base": "0xfffffe000700c000",
+    "text_exec_base": "0xfffffe000ab7c000",
+    "text_exec_probe_size": "0x100000",
+    "trace_ring_base": "0xfffffe000b9a5c68",
+    "trace_ring_counter": "0xfffffe000b9bdc68"
+  },
+  "ane_interface": "com.apple.driver.AppleH16ANEInterface",
+  "build": "24A446",
+  "evidence": {
+    "ane_planar_assignment_array_offset": "0x2c",
+    "ane_planar_assignment_store": "0xfffffe0008d4146c",
+    "ane_planar_consumer": "0xfffffe0008d2a648",
+    "ane_planar_consumer_callsite": "0xfffffe0008d2beb0",
+    "ane_planar_consumer_stack_frame_size": "0x250",
+    "ane_planar_context_planes": [
+      251,
+      252
+    ],
+    "ane_planar_helper": "0xfffffe0008d41324",
+    "ane_planar_immediate_caller": "0xfffffe0008d3fea0",
+    "ane_planar_immediate_stack_frame_size": "0x2b0",
+    "ane_planar_output_stack_offset": "0xd0",
+    "ane_planar_result_planes": [
+      237,
+      238
+    ],
+    "ane_read_count_load": "0xfffffe0008d29894",
+    "ane_read_count_store": "0xfffffe0008d2989c",
+    "ane_read_envelope_link_offset": "0x2718",
+    "ane_read_gate_branch": "0xfffffe0008d298a4",
+    "ane_read_high_store": "0xfffffe0008d298ec",
+    "ane_read_low_store": "0xfffffe0008d298e4",
+    "ane_read_post_object_link_offset": "0x2710",
+    "ane_read_result_copy": "0xfffffe0008d298dc",
+    "ane_read_result_register": "x26",
+    "ane_read_context_register": "x19",
+    "ane_text_exec_base": "0xfffffe0008ced070",
+    "ane_zero_store": "0xfffffe0008d2bfe4 (bf0318f8: STUR XZR, [X29,#-0x80])",
+    "bulk_flavor_3_table_index": 7,
+    "bulk_flavor_5_table_index": 2,
+    "graphics_data_base": "0xfffffe000b9a1240",
+    "graphics_data_size": "0x1ca48",
+    "host_cache_counts": {
+      "bulk": 4,
+      "host_vm_info64": 104,
+      "read_ack": 12
+    },
+    "host_stats_signature": "0xfffffe000abf9388",
+    "host_stats_variant": "maddpt",
+    "hwx_cpu_subtype": 11,
+    "ida_database": "kernelcache.release.iPhone19,2.24A446.i64",
+    "ida_full_analysis_function_count": 223165,
+    "ida_full_analysis_status": "complete",
+    "scratch_derivation": "final page-aligned 0x3000 bytes of anonymous writable __DATA_hidden tail immediately before __LINKINFO",
+    "scratch_post_analysis": {
+      "functions": 0,
+      "loaded_zero_bytes": 12288,
+      "names": 0,
+      "nonzero_bytes": 0,
+      "xrefs": 0
+    },
+    "trace_counter_offset": "0x1ca28",
+    "trace_ring_offset": "0x4a28",
+    "write_max_saved_register": "x24",
+    "write_max_saved_register_offset": "0x270",
+    "write_max_sink_planes": [
+      93,
+      94
+    ],
+    "write_max_umax_store": "0xfffffe0008d2c098 (080340f969fa40f90865c99a080300f9)",
+    "zero_redirect_planes": [
+      103,
+      104
+    ],
+    "zero_sink_planes": [
+      105,
+      106
+    ]
+  },
+  "firmware": {
+    "ipsw_sha256": "53310afbc73d3868f6db19a92be3ef7c8ac6150ac200143e6b4385e4aa7a9c41",
+    "ipsw_url": "https://updates.cdn-apple.com/2026FallFCS/8cd333d4-1025-4e89-99a2-1373d2b5bfcb/iPhone19%2C2_27.0.1_24A446_Restore.ipsw"
+  },
+  "kernel_sha256": "dec73956a9a443c5bb2e4aa7d6310c4133720e7333a8c42280f8fd79f54b3e13",
+  "machine": "iPhone19,2",
+  "runtime_validated": true,
+  "runtime_validation": {
+    "boot": "fresh reboot after the first five-attempt KASLR run was inconclusive",
+    "bulk_probe": "KRW_API BULK_PROBE PASS",
+    "bulk_probe_metrics_ms": {
+      "begin": 4998,
+      "buffer_write_restore": 125,
+      "end": 1262,
+      "first_read": 14,
+      "next_read": 9,
+      "qword_write_restore": 17,
+      "repeated_read": 0,
+      "total": 6435
+    },
+    "bulk_session": {
+      "ack_restored": true,
+      "controls_rearmed": true,
+      "pointer_restored": true,
+      "windows": 38
+    },
+    "capabilities": "0xbff",
+    "date": "2026-12-14",
+    "evidence_sha256": {
+      "bulk_load_journal": "8c6ebf8e14cd09137ae89af419e7e989e8cbe3d3ebde0b681f091686cb20702e",
+      "bulk_probe": "4173e357167bbcd5520c668bfb6d826addcb232599036761475eccfe171bbfba",
+      "standard_load_journal": "9c74dc81468ffb25c783d3ac41141438217cf48c4b8ee1823bc30173b560f093",
+      "standard_probe": "1bfe7e2e7464f79c6df829a221f63aa8e91ef84b91df7b8fb67cf5f8f29ebe2f"
+    },
+    "exact_probe": "H18_EXACT_ONLY PASS with 0x4141414141414141 readback and cleanup",
+    "kaslr_v3": {
+      "attempts": 1,
+      "bad_total": 0,
+      "elapsed_ms": 94842,
+      "granularity": "0x4000",
+      "status": "PASS"
+    },
+    "proof": "KRW_API PROBE PASS",
+    "proof_total_ms": 127136,
+    "zero_probe": "H18_ZERO_ONLY PASS"
+  },
+  "schema": 1,
+  "status": "runtime-validated",
+  "templates_validated": true
+}

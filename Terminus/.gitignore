@@ -1,0 +1,9 @@
+.DS_Store
+build*/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+__pycache__/
+*.py[cod]
+tools/**/build/
+tools/model_building/inspect_desc_extended

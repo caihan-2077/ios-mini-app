@@ -1,0 +1,66 @@
+{
+  "addresses": {
+    "bulk_read_ack_control_base": "0xfffffff00ace0118",
+    "bulk_read_ack_data_base": "0xfffffff00ad6d7f0",
+    "bulk_read_control_base": "0xfffffff00ace01e0",
+    "bulk_read_data_base": "0xfffffff00ad6d8ec",
+    "host_vm_info64_control_base": "0xfffffff00ace00f0",
+    "host_vm_info64_data_base": "0xfffffff00ad6d650",
+    "host_vm_info64_size": "0x1a0",
+    "image_size": "0x3ff8000",
+    "static_kernel_base": "0xfffffff00700c000",
+    "text_exec_base": "0xfffffff00a1b4000",
+    "text_exec_probe_size": "0x100000",
+    "trace_ring_base": "0xfffffff00afc3510",
+    "trace_ring_counter": "0xfffffff00afdb510"
+  },
+  "ane_interface": "com.apple.driver.AppleH11ANEInterface",
+  "build": "24B156",
+  "evidence": {
+    "graphics_data_base": "0xfffffff00afbeae8",
+    "graphics_data_size": "0x1ca48",
+    "h11_client_resource_builder": "0xfffffff00893e354",
+    "h11_request_dispatcher": "0xfffffff0089701c8",
+    "h11_request_validator": "0xfffffff00896fec8",
+    "host_stats_signature": "0xfffffff00a1fe908",
+    "host_stats_variant": "umull",
+    "hwx_cpu_subtype": 3,
+    "kernel_bss_end": "0xfffffff00adacdb8",
+    "kernel_data_segment_end": "0xfffffff00adb0000",
+    "read_context_planes": [
+      251,
+      252
+    ],
+    "read_sink_planes": [
+      235,
+      236
+    ],
+    "scratch_base": "0xfffffff00adad000",
+    "scratch_derivation": "final page-aligned 0x3000 bytes of the kernel __DATA linker padding; __bss ends 0xfffffff00adacdb8 and the writable segment ends 0xfffffff00adb0000; padding 0x3248, scratch starts 0x248 above __bss end (same margin as iPhone12,1)",
+    "trace_counter_offset": "0x1ca28",
+    "trace_ring_offset": "0x4a28",
+    "write_sink_planes": [
+      91,
+      92
+    ]
+  },
+  "kernel_sha256": "4781742a8fa192271f1a9b76a478b7aa4ceb1e1afc33732db143618110c85be1",
+  "machine": "iPhone12,3",
+  "notes": [
+    "Kernelcache extracted from the iPhone12,3/iPhone12,5 27.2.1 24B156 restore IPSW member kernelcache.release.iphone12: IM4P sha256 5f5e7db89f2a73b796f1793c44b692fce8f3f97e875253dc35daf5760f268584, decoded fileset 67,862,528 bytes.",
+    "This image is NOT the iPhone12,1 24B156 image (31bfa6e4...): kernel text run is +0x10000 and IOMobileGraphicsFamily __DATA is +0x10380. Every address was derived from this fileset.",
+    "Bulk read/ack slots are the only inferred fields: the whole kernel __DATA run is the 12,1 layout shifted by 0x10000 (verified at __bss end, hostVMInfo64, scratch and image size), so the slots are shifted the same way. They were not exercised on hardware: the device validation predates the bulk read path."
+  ],
+  "runtime_validated": true,
+  "runtime_validation": {
+    "date": "2026-12-14",
+    "device": "iPhone12,3 / 24B156 / UDID 00008030-00161159110A802E",
+    "kaslr": "V2 PASS attempt 1, slide 0x3a56c000, base 0xfffffff041578000, image 0x3ff8000",
+    "kread_oracle": "0xfffffff044720400 -> 0xd503201f14000a2d, byte-identical to the offline file at 0xfffffff00a1b4400",
+    "proof": "KRW PROOF PASS total_ms=281216; KWRITE 0xfffffff04531b813 size=0xd unaligned=1 cross_qword=1 neighbors=preserved restore=exact",
+    "scratch_ready": "EXACT_SCRATCH READY writes=82, scratch 0xfffffff045319000 (= profile base + slide)"
+  },
+  "schema": 1,
+  "status": "runtime-validated",
+  "templates_validated": true
+}

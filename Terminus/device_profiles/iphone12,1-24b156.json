@@ -1,0 +1,58 @@
+{
+  "addresses": {
+    "host_vm_info64_control_base": "0xfffffff00acd00f0",
+    "host_vm_info64_data_base": "0xfffffff00ad5d650",
+    "host_vm_info64_size": "0x1a0",
+    "image_size": "0x3fe8000",
+    "static_kernel_base": "0xfffffff00700c000",
+    "text_exec_base": "0xfffffff00a1a4000",
+    "text_exec_probe_size": "0x100000",
+    "trace_ring_base": "0xfffffff00afb3190",
+    "trace_ring_counter": "0xfffffff00afcb190"
+  },
+  "ane_interface": "com.apple.driver.AppleH11ANEInterface",
+  "build": "24B156",
+  "evidence": {
+    "graphics_data_base": "0xfffffff00afae768",
+    "graphics_data_size": "0x1ca48",
+    "host_stats_signature": "0xfffffff00a1ee908",
+    "host_stats_variant": "umull",
+    "h11_parser": "0xfffffff008a6f370",
+    "h11_plane_helper": "0xfffffff008970954",
+    "h11_plane_caller": "0xfffffff00896f4d0",
+    "h11_write_consumer": "0xfffffff008959e48",
+    "h11_read_low_store": "0xfffffff0089578ac",
+    "h11_read_high_store": "0xfffffff0089578b4",
+    "hwx_cpu_subtype": 3,
+    "read_sink_planes": [
+      235,
+      236
+    ],
+    "read_context_planes": [
+      251,
+      252
+    ],
+    "read_plane_derivation": "inner SP+0xd0+0x2c+plane*4; cross inner frame 0x2b0 to consumer saved x27 at outer SP+0x1f8 and x19 at outer SP+0x238",
+    "scratch_base": "0xfffffff00ad9d000",
+    "scratch_derivation": "final page-aligned 0x3000 bytes of kernel __DATA linker padding; __bss ends 0xfffffff00ad9cdb8 and segment ends 0xfffffff00ada0000",
+    "trace_counter_offset": "0x1ca28",
+    "trace_ring_offset": "0x4a28",
+    "write_sink_planes": [
+      91,
+      92
+    ]
+  },
+  "kernel_sha256": "31bfa6e44934c0cfce3a1633eab90f27555cb285b6f417402965bcf8eca07a9e",
+  "machine": "iPhone12,1",
+  "runtime_validated": true,
+  "runtime_validation": {
+    "clean_boot": true,
+    "date": "2026-12-12",
+    "direct_zero_restore": true,
+    "proof": "KRW PROOF PASS",
+    "relay_refresh_verified": true
+  },
+  "schema": 1,
+  "status": "runtime-validated",
+  "templates_validated": true
+}

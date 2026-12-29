@@ -1,0 +1,56 @@
+{
+  "addresses": {
+    "bulk_read_ack_control_base": "0xfffffff00ac38118",
+    "bulk_read_ack_data_base": "0xfffffff00acc57f0",
+    "bulk_read_control_base": "0xfffffff00ac381e0",
+    "bulk_read_data_base": "0xfffffff00acc58ec",
+    "host_vm_info64_control_base": "0xfffffff00ac380f0",
+    "host_vm_info64_data_base": "0xfffffff00acc5650",
+    "host_vm_info64_size": "0x1a0",
+    "image_size": "0x3f50000",
+    "scratch_base": "0xfffffff00ad05000",
+    "scratch_size": "0x3000",
+    "static_kernel_base": "0xfffffff00700c000",
+    "text_exec_base": "0xfffffff00a110000",
+    "text_exec_probe_size": "0x100000",
+    "trace_ring_base": "0xfffffff00ad04e00",
+    "trace_ring_counter": "0xfffffff00ad04f00"
+  },
+  "ane_interface": "com.apple.driver.AppleH11ANEInterface",
+  "ane_interface_sha256": "3eeab79a353c47351b524cdfece82454b5de57cece5552f90fdb314b920246e1",
+  "build": "24B156",
+  "evidence": {
+    "ane_interface_version": "10.102.4",
+    "bulk_fixup_base": "0xfffffff007004000 (flavor-3/5 backing stores resolve 0x8000 below __TEXT vmaddr)",
+    "hwx_cpu_subtype": 3,
+    "image_boundary": "__LINKINFO begins at 0xfffffff00af5c000",
+    "iphone12_1_ane_interface_sha256": "3eeab79a353c47351b524cdfece82454b5de57cece5552f90fdb314b920246e1",
+    "read_context_planes": [
+      251,
+      252
+    ],
+    "read_sink_planes": [
+      235,
+      236
+    ],
+    "scratch_derivation": "final page-aligned 0x3000 bytes of kernel __DATA linker padding; __bss ends 0xfffffff00ad04db8 and the writable segment ends 0xfffffff00ad08000",
+    "write_sink_planes": [
+      91,
+      92
+    ]
+  },
+  "kernel_sha256": "5d69eb50843f581d395f6f944c2628b04da2f10bbb62e28fc06467d674c06d17",
+  "machine": "iPhone12,8",
+  "runtime_validated": true,
+  "runtime_validation": {
+    "bulk_probe": "KRW_API BULK_PROBE PASS",
+    "bulk_probe_total_ms": 7310,
+    "clean_boot": true,
+    "date": "2026-12-12",
+    "proof": "KRW PROOF PASS",
+    "proof_total_ms": 284960
+  },
+  "schema": 1,
+  "status": "runtime-validated",
+  "templates_validated": true
+}

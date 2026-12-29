@@ -1,0 +1,31 @@
+{
+  "addresses": {
+    "host_vm_info64_control_base": "0xfffffe000b744128",
+    "host_vm_info64_data_base": "0xfffffe000b845030",
+    "host_vm_info64_size": "0x1a0",
+    "image_size": "0x49e4000",
+    "static_kernel_base": "0xfffffe000700c000",
+    "text_exec_base": "0xfffffe000ab80000",
+    "text_exec_probe_size": "0x100000",
+    "trace_ring_base": "0xfffffe000b9a9c68",
+    "trace_ring_counter": "0xfffffe000b9c1c68"
+  },
+  "ane_interface": "com.apple.driver.AppleH16ANEInterface",
+  "build": "24A94425",
+  "evidence": {
+    "graphics_data_base": "0xfffffe000b9a5240",
+    "graphics_data_size": "0x1ca48",
+    "host_stats_signature": "0xfffffe000abfd388",
+    "host_stats_variant": "maddpt",
+    "ida_database": "kernelcache.release.iPhone19,4.full-mcp.i64",
+    "trace_counter_offset": "0x1ca28",
+    "trace_ring_offset": "0x4a28",
+    "zword_binary_id": "cfd0dad7e4063eafba5aabfc29c8b7cc8d91120fd1127b37511f64b9fc1aff60"
+  },
+  "kernel_sha256": "cfd0dad7e4063eafba5aabfc29c8b7cc8d91120fd1127b37511f64b9fc1aff60",
+  "machine": "iPhone19,4",
+  "runtime_validated": false,
+  "schema": 1,
+  "status": "offsets-verified",
+  "templates_validated": false
+}

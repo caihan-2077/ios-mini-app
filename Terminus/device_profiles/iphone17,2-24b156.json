@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "machine": "iPhone17,2",
+  "build": "24B156",
+  "status": "kaslr-validated-ane-unvalidated",
+  "kernel_uuid": "4C2069A5-E22A-33C3-864A-57944A54B394",
+  "ane_subtype": 9,
+  "addresses": {
+    "static_kernel_base": "0xfffffff00700c000",
+    "runtime_kernel_base": "0xfffffff04e2b8000",
+    "kaslr_slide": "0x472ac000"
+  },
+  "evidence": {
+    "candidate_return_addresses": 875640,
+    "kaslr_pages": 219093,
+    "kaslr_frame_chain_pages": 39,
+    "kaslr_votes": "39 to 10",
+    "zero64_loaded": 1,
+    "zero64_program_handle": 2723,
+    "zero64_load_error": "none",
+    "zero64_message": "zero64 did not reach the pinned post-store failure"
+  },
+  "runtime_validation": {
+    "date": "2026-12-28",
+    "kaslr_disclosure": "passed",
+    "ane_zero_carrier": "failed",
+    "notes": "S9 zero carrier model loads cleanly (loaded=1, handle=2723, no ANE error) instead of the expected post-store reject; the write primitive is not established. The full derived kernel layout is cached on-device in krw-slide-cache.plist."
+  }
+}
