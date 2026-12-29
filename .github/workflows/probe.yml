@@ -1,0 +1,13 @@
+name: probe
+on: workflow_dispatch:
+jobs:
+  m26:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - run: sw_vers; xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; ls /Applications | grep -i xcode
+  u:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: echo ok
