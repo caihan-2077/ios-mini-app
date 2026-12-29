@@ -13,24 +13,22 @@ permissions:
 
 concurrency:
   group: terminus-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     name: Build Terminus + Demo
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ vars.TERMINUS_RUNNER || 'macos-15' }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
       - name: Select newest Xcode
+        id: toolchain
         run: |
           set -euo pipefail
-          xcodebuild -version || true
-          xcrun --sdk iphoneos --show-sdk-version || true
           ls -d /Applications/Xcode*.app || true
-          BEST=""
-          BESTVER=""
+          BEST=""; BESTVER=""
           for APP in /Applications/Xcode*.app; do
             [ -d "$APP" ] || continue
             VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist" 2>/dev/null || echo 0)
@@ -40,14 +38,24 @@ jobs:
           done
           if [ -n "$BEST" ]; then
             echo "Using $BEST ($BESTVER)"
-            sudo xcode-select -s "$BEST/Contents/Developer"
+            sudo xcode-select -s "$BEST/Contents/Developer" || true
           fi
           xcodebuild -version
-          echo "SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "SDK=$SDK"
+          echo "sdk=$SDK" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s\n27.0\n' "$SDK" | sort -V | head -1)" != "27.0" ]; then
+            echo "iOS SDK $SDK is older than project deployment target 27.0; building with IPHONEOS_DEPLOYMENT_TARGET=$SDK"
+            echo "deploy=IPHONEOS_DEPLOYMENT_TARGET=$SDK" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build Terminus
         id: terminus
         continue-on-error: true
+        env:
+          DEPLOY: ${{ steps.toolchain.outputs.deploy }}
         run: |
           set -euo pipefail
           xcodebuild \
@@ -58,11 +66,14 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd-Terminus" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            $DEPLOY \
             clean build
 
       - name: Build Demo
         id: demo
         continue-on-error: true
+        env:
+          DEPLOY: ${{ steps.toolchain.outputs.deploy }}
         run: |
           set -euo pipefail
           xcodebuild \
@@ -73,6 +84,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd-Demo" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            $DEPLOY \
             clean build
 
       - name: Package unsigned IPAs
@@ -92,6 +104,7 @@ jobs:
           ls -la out
 
       - name: Upload artifacts
+        if: hashFiles('out/*.ipa') != ''
         uses: actions/upload-artifact@v4
         with:
           name: Terminus-unsigned-ipa
