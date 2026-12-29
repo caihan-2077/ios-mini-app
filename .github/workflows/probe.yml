@@ -1,9 +1,0 @@
-name: probe
-on:
-  workflow_dispatch:
-jobs:
-  m15:
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - run: sw_vers; ls /Applications | grep -i xcode; xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version
