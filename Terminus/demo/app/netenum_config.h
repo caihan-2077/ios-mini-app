@@ -3,9 +3,19 @@
 // All addresses below are unslid __DATA virtual addresses derived statically
 // from the exact kernelcache for iPhone16,2 / iOS 27.0.1 (24A446):
 //
-//   tcbinfo     = 0xfffffff00b3604c0  (tcp_init,  reference at fileoff 0x3ba7b38)
-//   udbinfo     = 0xfffffff00b3605a0  (udp_init,  reference at fileoff 0x3bc8124)
-//   inpcb_head  = 0xfffffff00b2de720  (in_pcbinfo_attach, fileoff 0x3b65064)
+//   tcbinfo     = 0xfffffff00b3644c0  (tcp_init,  fileoff 0x3ba7b38)
+//   udbinfo     = 0xfffffff00b3645a0  (udp_init,  fileoff 0x3bc8124)
+//   inpcb_head  = 0xfffffff00b2e2720  (in_pcbinfo_attach, fileoff 0x3b65064)
+//
+// Field offsets below were verified by disassembling this exact kernelcache
+// (in_pcbinfo_attach @0xfffffff00ab6902c, tcp_init @0xfffffff00abab900,
+// in_pcblookup_port @0xfffffff00ab6cfb4, inp_get_soprocinfo @0xfffffff00ab6f2b8):
+//
+//   struct inpcbinfo: ipi_listhead @0x48, ipi_count @0x50, sizeof = 0xe0
+//   struct inpcb:     inp_list @0x20, inp_ppcb @0x30, inp_pcbinfo @0x38,
+//                     inp_socket @0x40, inp_fport @0x8c, inp_lport @0x8e,
+//                     inp_vflag @0xad, inp_dependfaddr @0xc4,
+//                     inp_dependladdr @0xd4, inp_last_proc_name @0x3d0
 //
 // Runtime addresses are unslid + krw_info().kernelSlide.  Every derived field
 // offset is verified at runtime against live kernel objects before any scan;
@@ -18,48 +28,58 @@
 
 // Exact-build anchors.  krw_init already validates the exact kernelcache UUID,
 // so a mismatched build cannot reach these addresses.
-#define NE_TCBINFO_UNSLID   0xfffffff00b3604c0ULL
-#define NE_UDBINFO_UNSLID   0xfffffff00b3605a0ULL
+#define NE_TCBINFO_UNSLID   0xfffffff00b3644c0ULL
+#define NE_UDBINFO_UNSLID   0xfffffff00b3645a0ULL
 
-// struct inpcbinfo (XNU bsd/netinet/in_pcb.h)
+// struct inpcbinfo (XNU 514.2.2), verified against tcp_init / in_pcbinfo_attach:
 //   ipi_entry       0x00  TAILQ_ENTRY(inpcbinfo)
 //   ipi_gc          0x10
 //   ipi_timer       0x18
 //   ipi_gc_req      0x20  12 bytes
 //   ipi_timer_req   0x2c  12 bytes
-//   ipi_lock        0x38  lck_rw_t (8 bytes)
-//   ipi_listhead    0x40  struct inpcbhead *
-//   ipi_count       0x48  uint32_t
-//   ipi_twcount     0x4c  uint32_t
-//   ipi_gencnt      0x50  uint64_t
+//   ipi_lock        0x38  lck_rw_t (16 bytes)
+//   ipi_listhead    0x48  struct inpcbhead *
+//   ipi_count       0x50  uint32_t
+//   ipi_twcount     0x54  uint32_t
+//   ipi_gencnt      0x58  uint64_t
+//   ipi_zone        0x68
+//   ipi_hashbase    0x70 / ipi_hashbase_count 0x78 / ipi_hashmask 0x80
 #define NE_INPCBINFO_SIZE       0xe0
-#define NE_IPI_LISTHEAD_MIN     0x30
-#define NE_IPI_LISTHEAD_MAX     0x70
-#define NE_IPI_COUNT_OFFSET     0x48
+#define NE_IPI_LISTHEAD_MIN     0x48
+#define NE_IPI_LISTHEAD_MAX     0x48
+#define NE_IPI_COUNT_OFFSET     0x50
 
-// struct inpcb (XNU bsd/netinet/in_pcb.h), relative to inp_pcbinfo (0x34):
-//   inp_hash        0x00 (LIST_ENTRY, 16)
-//   reserved1/2     0x10 (8)
-//   inp_fport       0x18 (2)
-//   inp_lport       0x1a (2)
-//   inp_list        0x1c (TAILQ_ENTRY, 16) -> tqe_next @0x1c, tqe_prev @0x24
-//   inp_ppcb        0x2c
-//   inp_pcbinfo     0x34
-//   inp_socket      0x3c
-//   inp_flags       0x6c
-//   inp_vflag       0x74
-//   inp_dependfaddr 0x78 (union, 16 bytes)
-//   inp_dependladdr 0x88 (union, 16 bytes)
-#define NE_INPCB_SCAN_BYTES     0xa0
-#define NE_INP_PCBINFO_DEFAULT  0x34
+// struct inpcb (XNU_KERNEL_PRIVATE, XNU 514.2.2), relative to inp_pcbinfo (0x38):
+//   decl_lck_mtx_data 0x00 (16)
+//   inp_hash          0x10 (LIST_ENTRY, 16)
+//   inp_list          0x20 (LIST_ENTRY, 16) -> le_next @0x20, le_prev @0x28
+//   inp_ppcb          0x30
+//   inp_pcbinfo       0x38
+//   inp_socket        0x40
+//   inp_portlist      0x48 (LIST_ENTRY, 16)
+//   infc_link         0x58 (RB_ENTRY, 32)
+//   inp_phd           0x78
+//   inp_gencnt        0x80 (plus scalar counters/state)
+//   inp_fport         0x8c (2), inp_lport 0x8e (2)
+//   inp_flags         0x90, inp_flags2 0x94, inp_log_flags 0x98
+//   inp_flow          0x9c, inp_lifscope 0xa0, inp_fifscope 0xa4
+//   inp_sndingprog_waiters 0xa8, inp_sndinprog_cnt 0xac
+//   inp_vflag         0xad
+//   inp_dependfaddr   0xc4 (IPv4 in_addr_4in6 @0xd0)
+//   inp_dependladdr   0xd4 (IPv4 in_addr_4in6 @0xe0)
+//   inp_last_proc_name 0x3d0 (17 bytes)
+#define NE_INPCB_SCAN_BYTES     0xf0
+#define NE_INP_PCBINFO_DEFAULT  0x38
 #define NE_INP_LIST_REL         (-0x18)   // inp_list - inp_pcbinfo
-#define NE_INP_FPORT_REL        (-0x1c)
-#define NE_INP_LPORT_REL        (-0x1a)
+#define NE_INP_FPORT_REL        (+0x54)
+#define NE_INP_LPORT_REL        (+0x56)
 #define NE_INP_PPCB_REL         (-0x08)
 #define NE_INP_SOCKET_REL       (+0x08)
-#define NE_INP_VFLAG_REL        (+0x40)
-#define NE_INP_FADDR_REL        (+0x44)
-#define NE_INP_LADDR_REL        (+0x54)
+#define NE_INP_VFLAG_REL        (+0x75)
+#define NE_INP_FADDR_REL        (+0x8c)
+#define NE_INP_LADDR_REL        (+0x9c)
+#define NE_INP_LAST_PROC_NAME_OFFSET 0x3d0
+#define NE_INP_LAST_PROC_NAME_LEN    17
 
 #define NE_INP_IPV4             0x01
 #define NE_INP_IPV6             0x02

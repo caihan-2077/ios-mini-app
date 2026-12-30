@@ -515,6 +515,21 @@ static NSArray<NEConnection *> *NEEnumeratePCBInfo(
         } else {
             c.pid = -1;
             c.procName = @"";
+            // XNU 514.2.2 caches the last owning process name directly in
+            // inp_last_proc_name, useful when the fd table walk misses.
+            char rawName[NE_INP_LAST_PROC_NAME_LEN + 1] = {0};
+            if (NERead(cursor + NE_INP_LAST_PROC_NAME_OFFSET,
+                       rawName, NE_INP_LAST_PROC_NAME_LEN)) {
+                for (int k = 0; k < NE_INP_LAST_PROC_NAME_LEN; k++) {
+                    if (rawName[k] == 0) break;
+                    if (rawName[k] < 0x20 || rawName[k] > 0x7e) {
+                        rawName[k] = 0;
+                        break;
+                    }
+                }
+                NSString *cached = [NSString stringWithUTF8String:rawName];
+                if (cached.length > 0) c.procName = cached;
+            }
         }
 
         if (proto == 6) {
