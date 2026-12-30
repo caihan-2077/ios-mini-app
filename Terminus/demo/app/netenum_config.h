@@ -5,7 +5,8 @@
 //
 //   tcbinfo     = 0xfffffff00b3644c0  (tcp_init,  fileoff 0x3ba7b38)
 //   udbinfo     = 0xfffffff00b3645a0  (udp_init,  fileoff 0x3bc8124)
-//   inpcb_head  = 0xfffffff00b2e2720  (in_pcbinfo_attach, fileoff 0x3b65064)
+//   tcb_listhead = 0xfffffff00b34e710 (ipi_listhead of tcbinfo, observed on device:
+//                                      0xfffffff03eafe710 with slide 0x337b0000)
 //
 // Field offsets below were verified by disassembling this exact kernelcache
 // (in_pcbinfo_attach @0xfffffff00ab6902c, tcp_init @0xfffffff00abab900,
@@ -114,7 +115,13 @@
 #define NE_MAX_FDS_PER_PROC     256
 #define NE_MAX_CONNECTIONS      4096
 
-// arm64e: PAC / TBI occupy the top byte; low 48 bits are the canonical address.
-#define NE_PTR_MASK             0x0000ffffffffffffULL
+// iPhone16,2 / 24A446 uses 39-bit kernel logical addresses sign-extended to
+// 64 bits (0xffffff8000000000..0xffffffffffffffff).  PAC/MTE bits live in
+// bits 59:56 and must be stripped by sign-extending bit 38, NOT by masking to
+// 48 bits: a 48-bit mask turns 0xfffffff03eafe710 into 0x0000fff03eafe710,
+// which is not canonical kernel memory and fails krw_kreadbuf with -3.
+// This matches SocketCanonicalPointer(raw, 39) in sources/krw/krw_socket.m.
+#define NE_KERNEL_VA_BITS       39
+#define NE_PTR_MASK             ((UINT64_C(1) << NE_KERNEL_VA_BITS) - 1)
 
 #endif /* NETENUM_CONFIG_H */

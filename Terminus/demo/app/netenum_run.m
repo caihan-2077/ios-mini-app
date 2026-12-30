@@ -55,18 +55,21 @@ static void NELog(NSString *format, ...)
 // Safe kernel read helpers
 // ---------------------------------------------------------------------------
 
-static BOOL NEKernelPtr(uint64_t v)
-{
-    // arm64e kernel pointers (kernelcache __DATA and kalloc zones) have low
-    // 48-bit addresses in the 0xffe0...-0xffff... range; the top 16 bits may
-    // carry PAC/TBI tags and are stripped before this check.
-    uint64_t p = v & NE_PTR_MASK;
-    return p >= 0xffe000000000ULL && p < 0xffffffffffffULL;
-}
-
 static uint64_t NEPtr(uint64_t raw)
 {
-    return raw & NE_PTR_MASK;
+    // 39-bit kernel logical address, sign-extended from bit 38.  This strips
+    // PAC/MTE bits in 59:56 while preserving the canonical kernel address.
+    uint64_t v = raw & NE_PTR_MASK;
+    if (v & (UINT64_C(1) << (NE_KERNEL_VA_BITS - 1))) {
+        v |= ~NE_PTR_MASK;
+    }
+    return v;
+}
+
+static BOOL NEKernelPtr(uint64_t v)
+{
+    uint64_t p = NEPtr(v);
+    return p >= 0xffffff8000000000ULL && p != UINT64_MAX;
 }
 
 static BOOL NERead(uint64_t addr, void *out, size_t size)
@@ -256,12 +259,23 @@ static BOOL NEDiscoverPCBInfo(uint64_t pcbInfo, int proto,
     for (uint32_t ioff = NE_IPI_LISTHEAD_MIN;
          ioff <= NE_IPI_LISTHEAD_MAX; ioff += 8) {
         uint64_t head = NEPtr(NEQWord(infoBytes, ioff));
-        if (!NEKernelPtr(head)) continue;
+        if (!NEKernelPtr(head)) {
+            NELog(@"pcbinfo %#llx: listhead candidate +%#x = %#llx rejected",
+                  pcbInfo, ioff, head);
+            continue;
+        }
 
         uint64_t first = 0, last = 0;
-        if (!NERead64(head, &first) || !NERead64(head + 8, &last)) continue;
+        if (!NERead64(head, &first) || !NERead64(head + 8, &last)) {
+            NELog(@"pcbinfo %#llx: cannot read listhead %#llx", pcbInfo, head);
+            continue;
+        }
         first = NEPtr(first);
-        if (!NEKernelPtr(first)) continue;
+        if (!NEKernelPtr(first)) {
+            NELog(@"pcbinfo %#llx: first inpcb %#llx rejected",
+                  pcbInfo, first);
+            continue;
+        }
 
         uint8_t buf[NE_INPCB_SCAN_BYTES] = {0};
         if (!NEReadINPCB(first, buf)) continue;
