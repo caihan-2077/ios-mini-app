@@ -10,7 +10,7 @@ struct NetEnumContentView: View {
     @State private var query = ""
     @State private var showLog = false
     @State private var logText = ""
-    @State private var shareURL: URL?
+    @State private var shareItem: ShareItem?
 
     private enum Filter: String, CaseIterable {
         case all = "全部", tcp = "TCP", udp = "UDP"
@@ -131,8 +131,8 @@ struct NetEnumContentView: View {
                         .padding()
                 }
             }
-            .sheet(item: $shareURL) { url in
-                ActivityView(activityItems: [url])
+            .sheet(item: $shareItem) { item in
+                ActivityView(activityItems: [item.url])
             }
         }
     }
@@ -167,7 +167,7 @@ struct NetEnumContentView: View {
         let path = NSHomeDirectory() + "/Documents/connections.csv"
         try? (lines.joined(separator: "\n") + "\n").write(toFile: path,
             atomically: true, encoding: .utf8)
-        shareURL = URL(fileURLWithPath: path)
+        shareItem = ShareItem(url: URL(fileURLWithPath: path))
     }
 
     private static func csv(_ s: String) -> String {
@@ -230,4 +230,9 @@ struct ActivityView: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController,
                                 context: Context) {}
+}
+
+private struct ShareItem: Identifiable {
+    let url: URL
+    var id: String { url.path }
 }
