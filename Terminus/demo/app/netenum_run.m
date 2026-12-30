@@ -7,7 +7,9 @@
 
 #import <Foundation/Foundation.h>
 #import <mach/mach.h>
+#if __has_include(<libproc.h>)
 #import <libproc.h>
+#endif
 #import <sys/sysctl.h>
 #import <string.h>
 #import <stdlib.h>
