@@ -300,35 +300,40 @@ static BOOL NEDiscoverPCBInfo(uint64_t pcbInfo, int proto,
 
         // Validate the TAILQ link and neighbouring fields on up to 4 live PCBs.
         uint64_t cursor = first;
-        int sampled = 0, tcpStateChecked = 0;
-        BOOL valid = YES;
-        for (int n = 0; n < 4 && cursor && NEKernelPtr(cursor); n++) {
-            if (!NEReadINPCB(cursor, buf)) { valid = NO; break; }
-            if (!NEInPCBPlausible(buf, pcbInfo, pinfoOff)) { valid = NO; break; }
+        int sampled = 0, tcpStateChecked = 0, skipped = 0;
+        for (int n = 0; n < 12 && cursor && NEKernelPtr(cursor); n++) {
+            if (!NEReadINPCB(cursor, buf)) break;
+            if (!NEInPCBPlausible(buf, pcbInfo, pinfoOff)) break;
             uint16_t fp = NEPortWord(buf, (size_t)fportOff);
             uint16_t lp = NEPortWord(buf, (size_t)lportOff);
-            if (fp > 65535 || lp > 65535) { valid = NO; break; }
+            if (fp > 65535 || lp > 65535) break;
             // TIME_WAIT / detached PCBs may have inp_socket == NULL or
             // inp_ppcb == NULL (they use inp_tw instead of a tcpcb).
             uint64_t so = NEPtr(NEQWord(buf, (size_t)socketOff));
-            if (so != 0 && !NEKernelPtr(so)) { valid = NO; break; }
+            if (so != 0 && !NEKernelPtr(so)) break;
             uint8_t vf = NEByte(buf, (size_t)vflagOff);
-            if ((vf & (NE_INP_IPV4 | NE_INP_IPV6)) == 0) { valid = NO; break; }
+            if ((vf & (NE_INP_IPV4 | NE_INP_IPV6)) == 0) break;
             if (proto == 6) {
                 uint64_t ppcb = NEPtr(NEQWord(buf, (size_t)ppcbOff));
-                if (ppcb != 0) {
-                    if (!NEKernelPtr(ppcb)) { valid = NO; break; }
-                    uint32_t state = 0;
-                    if (!NERead32(ppcb + NE_TCPCB_STATE_OFFSET, &state) ||
-                        state > 16) { valid = NO; break; }
+                uint32_t state = 0;
+                if (NEKernelPtr(ppcb) &&
+                    NERead32(ppcb + NE_TCPCB_STATE_OFFSET, &state) &&
+                    state <= 16) {
                     tcpStateChecked++;
+                } else {
+                    skipped++;
                 }
             }
             cursor = NEPtr(NEQWord(buf, (size_t)listOff));
             sampled++;
+            if (sampled >= 4 && (proto != 6 || tcpStateChecked >= 1)) break;
         }
-        if (!valid || sampled == 0 ||
-            (proto == 6 && tcpStateChecked == 0)) continue;
+        if (sampled < 4 || (proto == 6 && tcpStateChecked == 0)) {
+            NELog(@"pcbinfo %#llx: sample rejected proto=%d sampled=%d "
+                  @"tcpStateChecked=%d skipped=%d",
+                  pcbInfo, proto, sampled, tcpStateChecked, skipped);
+            continue;
+        }
 
         NELog(@"verified proto=%d pcbinfo=%#llx listhead=+%#x "
               @"pcb{pinfo=%#x list=%#x fport=%#x lport=%#x ppcb=%#x "
@@ -443,11 +448,13 @@ static NSDictionary<NSNumber *, NESocketOwner *> *NEBuildOwnerMap(
     uint64_t forward = NEPtr(NEQWord(selfBytes, 0));
     uint64_t backward = NEPtr(NEQWord(selfBytes, 8));
     uint64_t chain[2] = {forward, backward};
+    int walked = 0, fdTables = 0, fdEntries = 0;
     for (int dir = 0; dir < 2; dir++) {
         uint64_t proc = chain[dir];
         for (int count = 0; count < NE_MAX_PROCS && NEKernelPtr(proc); count++) {
             uint32_t pid = 0;
             if (!NERead32(proc + pidOff, &pid) || pid == 0 || pid > 999999) break;
+            walked++;
             NSString *name = NEProcName(proc, layout->procNameOffset);
 
             uint8_t fdesc[0x60] = {0};
@@ -460,9 +467,11 @@ static NSDictionary<NSNumber *, NESocketOwner *> *NEBuildOwnerMap(
                         size_t tableBytes = (size_t)nfiles * 8;
                         uint8_t *slots = (uint8_t *)calloc(1, tableBytes);
                         if (slots && NERead(table, slots, tableBytes)) {
+                            fdTables++;
                             for (uint32_t fd = 0; fd < nfiles; fd++) {
                                 uint64_t fp = NEPtr(NEQWord(slots, (size_t)fd * 8));
                                 if (!NEKernelPtr(fp)) continue;
+                                fdEntries++;
                                 uint64_t fg = 0, so = 0;
                                 if (!NERead64(fp + NE_FP_GLOB_OFFSET, &fg)) continue;
                                 fg = NEPtr(fg);
@@ -489,7 +498,8 @@ static NSDictionary<NSNumber *, NESocketOwner *> *NEBuildOwnerMap(
             proc = next;
         }
     }
-    NELog(@"owner map: %lu socket owners resolved", (unsigned long)map.count);
+    NELog(@"owner map: walked=%d fdTables=%d fdEntries=%d, %lu socket owners resolved",
+          walked, fdTables, fdEntries, (unsigned long)map.count);
     return map;
 }
 
