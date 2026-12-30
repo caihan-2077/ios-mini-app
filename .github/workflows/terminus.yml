@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Terminus + Demo
+    name: Build Terminus + Demo + NetEnum
     runs-on: ${{ vars.TERMINUS_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     steps:
@@ -87,20 +87,39 @@ jobs:
             $DEPLOY \
             clean build
 
+      - name: Build NetEnum
+        id: netenum
+        continue-on-error: true
+        env:
+          DEPLOY: ${{ steps.toolchain.outputs.deploy }}
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Terminus/demo/NetEnum.xcodeproj \
+            -scheme NetEnum \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd-NetEnum" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            $DEPLOY \
+            clean build
+
       - name: Package unsigned IPAs
         run: |
           set -euo pipefail
           mkdir -p out
-          if [ -d "$RUNNER_TEMP/dd-Terminus/Build/Products/Release-iphoneos/Terminus.app" ]; then
-            rm -rf "$RUNNER_TEMP/ipa-T/Payload"; mkdir -p "$RUNNER_TEMP/ipa-T/Payload"
-            cp -R "$RUNNER_TEMP/dd-Terminus/Build/Products/Release-iphoneos/Terminus.app" "$RUNNER_TEMP/ipa-T/Payload/"
-            (cd "$RUNNER_TEMP/ipa-T" && zip -qry "$GITHUB_WORKSPACE/out/Terminus-unsigned.ipa" Payload)
-          fi
-          if [ -d "$RUNNER_TEMP/dd-Demo/Build/Products/Release-iphoneos/Demo.app" ]; then
-            rm -rf "$RUNNER_TEMP/ipa-D/Payload"; mkdir -p "$RUNNER_TEMP/ipa-D/Payload"
-            cp -R "$RUNNER_TEMP/dd-Demo/Build/Products/Release-iphoneos/Demo.app" "$RUNNER_TEMP/ipa-D/Payload/"
-            (cd "$RUNNER_TEMP/ipa-D" && zip -qry "$GITHUB_WORKSPACE/out/Demo-unsigned.ipa" Payload)
-          fi
+          pack() {
+            local name="$1" dd="$2"
+            if [ -d "$RUNNER_TEMP/$dd/Build/Products/Release-iphoneos/$name.app" ]; then
+              rm -rf "$RUNNER_TEMP/ipa-$name/Payload"; mkdir -p "$RUNNER_TEMP/ipa-$name/Payload"
+              cp -R "$RUNNER_TEMP/$dd/Build/Products/Release-iphoneos/$name.app" "$RUNNER_TEMP/ipa-$name/Payload/"
+              (cd "$RUNNER_TEMP/ipa-$name" && zip -qry "$GITHUB_WORKSPACE/out/$name-unsigned.ipa" Payload)
+            fi
+          }
+          pack Terminus dd-Terminus
+          pack Demo dd-Demo
+          pack NetEnum dd-NetEnum
           ls -la out
 
       - name: Upload artifacts
@@ -119,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="terminus-latest"
-          NOTES="Terminus / Demo unsigned IPA from [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)."
+          NOTES="Terminus / Demo / NetEnum unsigned IPA from [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/*.ipa --clobber
             gh release edit "$TAG" --target "$GITHUB_SHA" --notes "$NOTES"
@@ -127,6 +146,6 @@ jobs:
             gh release create "$TAG" out/*.ipa --target "$GITHUB_SHA" --title "Terminus latest" --notes "$NOTES"
           fi
 
-      - name: Fail if Terminus failed to build
-        if: steps.terminus.outcome != 'success'
+      - name: Fail if any app failed to build
+        if: steps.terminus.outcome != 'success' || steps.demo.outcome != 'success' || steps.netenum.outcome != 'success'
         run: exit 1
