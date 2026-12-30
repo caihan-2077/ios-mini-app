@@ -140,6 +140,13 @@
 				A20000000000000000000008 /* info.plist */,
 				A2000000000000000000003A /* Assets.xcassets */,
 				A2000000000000000000003B /* revealer_squircle.png */,
+				A20000000000000000000060 /* netenum_run.m */,
+				A20000000000000000000061 /* netenum_run.h */,
+				A20000000000000000000062 /* netenum_app.swift */,
+				A20000000000000000000063 /* netenum_content_view.swift */,
+				A20000000000000000000064 /* netenum_bridging.h */,
+				A20000000000000000000065 /* netenum_config.h */,
+				A20000000000000000000066 /* netenum_info.plist */,
 			);
 			path = app;
 			sourceTree = "<group>";
@@ -175,13 +182,6 @@
 			children = (
 				A2000000000000000000005A /* kernel_layout.h */,
 				A2000000000000000000005B /* kernel_layout.c */,
-				A20000000000000000000060 /* netenum_run.m */,
-				A20000000000000000000061 /* netenum_run.h */,
-				A20000000000000000000062 /* netenum_app.swift */,
-				A20000000000000000000063 /* netenum_content_view.swift */,
-				A20000000000000000000064 /* netenum_bridging.h */,
-				A20000000000000000000065 /* netenum_config.h */,
-				A20000000000000000000066 /* netenum_info.plist */,
 				A20000000000000000000046 /* kaslr_slide.h */,
 				A20000000000000000000045 /* kaslr_slide.c */,
 				A20000000000000000000047 /* kaslr_log.h */,
