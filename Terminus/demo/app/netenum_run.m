@@ -300,7 +300,7 @@ static BOOL NEDiscoverPCBInfo(uint64_t pcbInfo, int proto,
 
         // Validate the TAILQ link and neighbouring fields on up to 4 live PCBs.
         uint64_t cursor = first;
-        int sampled = 0;
+        int sampled = 0, tcpStateChecked = 0;
         BOOL valid = YES;
         for (int n = 0; n < 4 && cursor && NEKernelPtr(cursor); n++) {
             if (!NEReadINPCB(cursor, buf)) { valid = NO; break; }
@@ -308,22 +308,27 @@ static BOOL NEDiscoverPCBInfo(uint64_t pcbInfo, int proto,
             uint16_t fp = NEPortWord(buf, (size_t)fportOff);
             uint16_t lp = NEPortWord(buf, (size_t)lportOff);
             if (fp > 65535 || lp > 65535) { valid = NO; break; }
-            // TIME_WAIT / detached PCBs may have inp_socket == NULL.
+            // TIME_WAIT / detached PCBs may have inp_socket == NULL or
+            // inp_ppcb == NULL (they use inp_tw instead of a tcpcb).
             uint64_t so = NEPtr(NEQWord(buf, (size_t)socketOff));
             if (so != 0 && !NEKernelPtr(so)) { valid = NO; break; }
             uint8_t vf = NEByte(buf, (size_t)vflagOff);
             if ((vf & (NE_INP_IPV4 | NE_INP_IPV6)) == 0) { valid = NO; break; }
             if (proto == 6) {
                 uint64_t ppcb = NEPtr(NEQWord(buf, (size_t)ppcbOff));
-                if (!NEKernelPtr(ppcb)) { valid = NO; break; }
-                uint32_t state = 0;
-                if (!NERead32(ppcb + NE_TCPCB_STATE_OFFSET, &state) ||
-                    state > 16) { valid = NO; break; }
+                if (ppcb != 0) {
+                    if (!NEKernelPtr(ppcb)) { valid = NO; break; }
+                    uint32_t state = 0;
+                    if (!NERead32(ppcb + NE_TCPCB_STATE_OFFSET, &state) ||
+                        state > 16) { valid = NO; break; }
+                    tcpStateChecked++;
+                }
             }
             cursor = NEPtr(NEQWord(buf, (size_t)listOff));
             sampled++;
         }
-        if (!valid || sampled == 0) continue;
+        if (!valid || sampled == 0 ||
+            (proto == 6 && tcpStateChecked == 0)) continue;
 
         NELog(@"verified proto=%d pcbinfo=%#llx listhead=+%#x "
               @"pcb{pinfo=%#x list=%#x fport=%#x lport=%#x ppcb=%#x "
@@ -498,9 +503,21 @@ static NSArray<NEConnection *> *NEEnumeratePCBInfo(
 {
     uint32_t count = 0;
     if (!NERead32(pcbInfo + NE_IPI_COUNT_OFFSET, &count)) count = 0;
-    uint64_t first = 0;
-    if (!NERead64(pcbInfo + layout->listheadOffset, &first)) return @[];
+    // ipi_listhead is a pointer to a TAILQ_HEAD; dereference twice:
+    //   pcbinfo + 0x48 -> head (TAILQ_HEAD) -> tqh_first (first inpcb).
+    uint64_t head = 0, first = 0;
+    if (!NERead64(pcbInfo + layout->listheadOffset, &head)) {
+        NELog(@"enumerated %s: cannot read ipi_listhead", proto == 6 ? "TCP" : "UDP");
+        return @[];
+    }
+    head = NEPtr(head);
+    if (!NEKernelPtr(head) || !NERead64(head, &first)) {
+        NELog(@"enumerated %s: bad listhead %#llx", proto == 6 ? "TCP" : "UDP", head);
+        return @[];
+    }
     uint64_t cursor = NEPtr(first);
+    NELog(@"enumerated %s: ipi_count=%u head=%#llx first=%#llx",
+          proto == 6 ? "TCP" : "UDP", count, head, cursor);
 
     uint32_t limit = count > 0 ? MIN(count, NE_MAX_PCB_PER_PROTO)
                                : NE_MAX_PCB_PER_PROTO;
