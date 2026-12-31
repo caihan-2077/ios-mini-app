@@ -382,17 +382,104 @@ static NSString *NEProcName(uint64_t proc, uint32_t nameOff)
     return [NSString stringWithUTF8String:raw] ?: @"";
 }
 
+// Probes the fileproc->fp_glob and fileglob->fg_data offsets against the set
+// of inp_socket pointers observed in the live PCB lists.  A correct pair maps
+// many file descriptors onto those exact socket addresses; a wrong pair only
+// produces coincidental matches.
+static void NEProbeFDChain(uint64_t selfProc, uint32_t pidOff,
+                           int32_t fdOff, uint32_t nfilesOff,
+                           uint32_t ofilesOff, NSSet<NSNumber *> *socketHints,
+                           uint32_t *fpGlobOffOut, uint32_t *fgDataOffOut)
+{
+    uint32_t fpGlobCands[] = {0x08, 0x10, 0x18, 0x20};
+    uint32_t fgDataCands[] = {0x28, 0x30, 0x38, 0x40, 0x48, 0x50};
+    uint64_t fps[96];
+    int nfp = 0;
+
+    uint8_t link[0x10] = {0};
+    uint64_t proc = selfProc;
+    for (int p = 0; p < 8 && NEKernelPtr(proc) && nfp < 96; p++) {
+        uint8_t fdesc[0x60] = {0};
+        if (NERead(proc + fdOff, fdesc, sizeof(fdesc))) {
+            uint32_t nfiles = 0;
+            memcpy(&nfiles, fdesc + nfilesOff, 4);
+            uint64_t table = NEPtr(NEQWord(fdesc, ofilesOff));
+            if (nfiles > 0 && nfiles <= NE_MAX_FDS_PER_PROC &&
+                NEKernelPtr(table)) {
+                uint32_t take = MIN(nfiles, 16U);
+                size_t tableBytes = (size_t)take * 8;
+                uint8_t *slots = (uint8_t *)calloc(1, tableBytes);
+                if (slots && NERead(table, slots, tableBytes)) {
+                    for (uint32_t i = 0; i < take && nfp < 96; i++) {
+                        uint64_t fp = NEPtr(NEQWord(slots, (size_t)i * 8));
+                        if (NEKernelPtr(fp)) fps[nfp++] = fp;
+                    }
+                }
+                free(slots);
+            }
+        }
+        if (!NERead(proc, link, sizeof(link))) break;
+        uint64_t next = NEPtr(NEQWord(link, 0));
+        if (!NEKernelPtr(next) || next == proc || next == selfProc) break;
+        uint32_t pid = 0;
+        if (!NERead32(next + pidOff, &pid) || pid == 0 || pid > 999999) break;
+        proc = next;
+    }
+    if (nfp < 2) {
+        NELog(@"owner map: probe had only %d fp samples", nfp);
+        return;
+    }
+
+    int bestScore = -1, bestFg = 0;
+    uint32_t bestGlob = NE_FP_GLOB_OFFSET, bestData = NE_FG_DATA_OFFSET;
+    for (size_t gi = 0; gi < sizeof(fpGlobCands)/sizeof(fpGlobCands[0]); gi++) {
+        uint64_t fgs[96];
+        int nfg = 0;
+        for (int i = 0; i < nfp; i++) {
+            uint64_t fg = 0;
+            if (!NERead64(fps[i] + fpGlobCands[gi], &fg)) continue;
+            fg = NEPtr(fg);
+            if (NEKernelPtr(fg)) fgs[nfg++] = fg;
+        }
+        for (size_t di = 0; di < sizeof(fgDataCands)/sizeof(fgDataCands[0]); di++) {
+            int hintHits = 0;
+            for (int i = 0; i < nfg; i++) {
+                uint64_t so = 0;
+                if (!NERead64(fgs[i] + fgDataCands[di], &so)) continue;
+                so = NEPtr(so);
+                if (NEKernelPtr(so) && socketHints &&
+                    [socketHints containsObject:@(so)]) {
+                    hintHits++;
+                }
+            }
+            int score = hintHits * 1000 + nfg;
+            if (fpGlobCands[gi] == NE_FP_GLOB_OFFSET &&
+                fgDataCands[di] == NE_FG_DATA_OFFSET) score += 1;
+            if (score > bestScore) {
+                bestScore = score;
+                bestFg = nfg;
+                bestGlob = fpGlobCands[gi];
+                bestData = fgDataCands[di];
+            }
+        }
+    }
+    NELog(@"owner map: probed fp_glob=+%#x fg_data=+%#x "
+          @"(fp=%d fg=%d hintHits=%d)",
+          bestGlob, bestData, nfp, bestFg, bestScore / 1000);
+    *fpGlobOffOut = bestGlob;
+    *fgDataOffOut = bestData;
+}
+
 // Discovers p_fd, fd_nfiles and fd_ofiles offsets on the live self process,
 // then walks the kernel proc list to build socket -> (pid, name).
 static NSDictionary<NSNumber *, NESocketOwner *> *NEBuildOwnerMap(
     NEVerifiedLayout *layout, uint64_t selfProc,
-    const RCDemoLayout *demoLayout)
+    const RCDemoLayout *demoLayout, NSSet<NSNumber *> *socketHints)
 {
     layout->procPidOffset = demoLayout->proc_pid;
     layout->procNameOffset = demoLayout->proc_name_count > 0 ?
         demoLayout->proc_name[0] : 0;
 
-    uint32_t selfPid = (uint32_t)getpid();
     uint32_t pidOff = layout->procPidOffset;
     int32_t fdOff = 0;
     uint32_t nfilesOff = 0, ofilesOff = 0;
@@ -439,6 +526,11 @@ static NSDictionary<NSNumber *, NESocketOwner *> *NEBuildOwnerMap(
     NELog(@"owner map: p_fd=+%#x fd_nfiles=+%#x fd_ofiles=+%#x",
           fdOff, nfilesOff, ofilesOff);
 
+    uint32_t fpGlobOff = NE_FP_GLOB_OFFSET;
+    uint32_t fgDataOff = NE_FG_DATA_OFFSET;
+    NEProbeFDChain(selfProc, pidOff, fdOff, nfilesOff, ofilesOff,
+                   socketHints, &fpGlobOff, &fgDataOff);
+
     NSMutableDictionary<NSNumber *, NESocketOwner *> *map = [NSMutableDictionary dictionary];
 
     // Walk the doubly linked proc list in both directions from self_proc.
@@ -473,10 +565,10 @@ static NSDictionary<NSNumber *, NESocketOwner *> *NEBuildOwnerMap(
                                 if (!NEKernelPtr(fp)) continue;
                                 fdEntries++;
                                 uint64_t fg = 0, so = 0;
-                                if (!NERead64(fp + NE_FP_GLOB_OFFSET, &fg)) continue;
+                                if (!NERead64(fp + fpGlobOff, &fg)) continue;
                                 fg = NEPtr(fg);
                                 if (!NEKernelPtr(fg)) continue;
-                                if (!NERead64(fg + NE_FG_DATA_OFFSET, &so)) continue;
+                                if (!NERead64(fg + fgDataOff, &so)) continue;
                                 so = NEPtr(so);
                                 if (!NEKernelPtr(so)) continue;
                                 NESocketOwner *owner = [[NESocketOwner alloc] init];
@@ -509,7 +601,7 @@ static NSDictionary<NSNumber *, NESocketOwner *> *NEBuildOwnerMap(
 
 static NSArray<NEConnection *> *NEEnumeratePCBInfo(
     uint64_t pcbInfo, int proto, const NEVerifiedLayout *layout,
-    NSDictionary<NSNumber *, NESocketOwner *> *owners)
+    NSMutableSet<NSNumber *> *socketHints)
 {
     uint32_t count = 0;
     if (!NERead32(pcbInfo + NE_IPI_COUNT_OFFSET, &count)) count = 0;
@@ -549,29 +641,10 @@ static NSArray<NEConnection *> *NEEnumeratePCBInfo(
         c.tcpState = -1;
 
         uint64_t so = NEPtr(NEQWord(buf, (size_t)layout->socketOffset));
-        NESocketOwner *owner = owners[@(so)];
-        if (owner) {
-            c.pid = owner.pid;
-            c.procName = owner.name;
-        } else {
-            c.pid = -1;
-            c.procName = @"";
-            // XNU 514.2.2 caches the last owning process name directly in
-            // inp_last_proc_name, useful when the fd table walk misses.
-            char rawName[NE_INP_LAST_PROC_NAME_LEN + 1] = {0};
-            if (NERead(cursor + NE_INP_LAST_PROC_NAME_OFFSET,
-                       rawName, NE_INP_LAST_PROC_NAME_LEN)) {
-                for (int k = 0; k < NE_INP_LAST_PROC_NAME_LEN; k++) {
-                    if (rawName[k] == 0) break;
-                    if (rawName[k] < 0x20 || rawName[k] > 0x7e) {
-                        rawName[k] = 0;
-                        break;
-                    }
-                }
-                NSString *cached = [NSString stringWithUTF8String:rawName];
-                if (cached.length > 0) c.procName = cached;
-            }
-        }
+        c.socketAddress = so;
+        c.pid = -1;
+        c.procName = @"";
+        if (NEKernelPtr(so)) [socketHints addObject:@(so)];
 
         if (proto == 6) {
             uint64_t ppcb = NEPtr(NEQWord(buf, (size_t)layout->ppcbOffset));
@@ -589,6 +662,34 @@ static NSArray<NEConnection *> *NEEnumeratePCBInfo(
     NELog(@"enumerated %s: count=%u, collected=%lu",
           proto == 6 ? "TCP" : "UDP", count, (unsigned long)out.count);
     return out;
+}
+
+// Fills pid / procName after the owner map has been built from the live
+// socket addresses, with inp_last_proc_name as a fallback for detached PCBs.
+static void NEApplyOwners(NSArray<NEConnection *> *connections,
+                          NSDictionary<NSNumber *, NESocketOwner *> *owners)
+{
+    for (NEConnection *c in connections) {
+        NESocketOwner *owner = c.socketAddress ? owners[@(c.socketAddress)] : nil;
+        if (owner) {
+            c.pid = owner.pid;
+            c.procName = owner.name ?: @"";
+            continue;
+        }
+        char rawName[NE_INP_LAST_PROC_NAME_LEN + 1] = {0};
+        if (NERead(c.inpAddress + NE_INP_LAST_PROC_NAME_OFFSET,
+                   rawName, NE_INP_LAST_PROC_NAME_LEN)) {
+            for (int k = 0; k < NE_INP_LAST_PROC_NAME_LEN; k++) {
+                if (rawName[k] == 0) break;
+                if (rawName[k] < 0x20 || rawName[k] > 0x7e) {
+                    rawName[k] = 0;
+                    break;
+                }
+            }
+            NSString *cached = [NSString stringWithUTF8String:rawName];
+            if (cached.length > 0) c.procName = cached;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -657,19 +758,22 @@ void NERunEnumeration(void (^progress)(NSString *stage),
             return;
         }
 
-        if (report) report(@"关联进程与 socket...");
-        NSDictionary<NSNumber *, NESocketOwner *> *owners =
-            NEBuildOwnerMap(&tcpLayout, demoLayout->self_proc, demoLayout);
-
+        NSMutableSet<NSNumber *> *socketHints = [NSMutableSet set];
         NSMutableArray<NEConnection *> *all = [NSMutableArray array];
         if (tcpOK) {
             [all addObjectsFromArray:
-                NEEnumeratePCBInfo(tcbInfo, 6, &tcpLayout, owners)];
+                NEEnumeratePCBInfo(tcbInfo, 6, &tcpLayout, socketHints)];
         }
         if (udpOK) {
             [all addObjectsFromArray:
-                NEEnumeratePCBInfo(udbInfo, 17, &udpLayout, owners)];
+                NEEnumeratePCBInfo(udbInfo, 17, &udpLayout, socketHints)];
         }
+
+        if (report) report(@"关联进程与 socket...");
+        NSDictionary<NSNumber *, NESocketOwner *> *owners =
+            NEBuildOwnerMap(&tcpLayout, demoLayout->self_proc,
+                            demoLayout, socketHints);
+        NEApplyOwners(all, owners);
 
         result.connections = all;
         NSInteger tcpCount = 0, udpCount = 0, matched = 0;

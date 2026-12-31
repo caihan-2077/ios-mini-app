@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *remoteAddr;
 @property (nonatomic, assign) int tcpState;       // -1 for UDP or unknown
 @property (nonatomic, assign) uint64_t inpAddress;
+@property (nonatomic, assign) uint64_t socketAddress;
 @end
 
 @interface NEResult : NSObject
